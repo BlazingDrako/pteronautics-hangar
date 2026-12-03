@@ -322,6 +322,16 @@ export function vehicleView(doc, out, layers, size = { w: 900, h: 640 }, { reser
     g.append(s('circle', { cx: bx, cy: ry, r: 15, class: 'hit' }), s('circle', { cx: bx, cy: ry, r: 7.5 }),
       s('path', { d: `M${bx},${ry - 3.5} v7 M${bx - 2.4},${ry - 1.4} l2.4,-2.4 2.4,2.4 M${bx - 2.4},${ry + 1.4} l2.4,2.4 2.4,-2.4` }));
     svg.append(g);
+    // the tail arm: the tailplane and fin slide together along the boom
+    const htc = firstOf(doc, 'htail');
+    if (htc && A.tail) {
+      const [tx, ty] = T(htc.x, 0), half = Math.max(...A.tail.poly.map(([, y]) => Math.abs(y))) * k;
+      const hx = tx + Math.min(half + 18, Math.max(A.d / 2 * k, 6) + 40);
+      const gt = s('g', { class: 'pf-handle alt', 'data-handle': 'tailx', tabindex: 0, role: 'slider', 'aria-label': 'Tail arm: drag up or down to move the tailplane and fin along the boom', 'aria-valuenow': fx(htc.x, 2) });
+      gt.append(s('circle', { cx: hx, cy: ty, r: 15, class: 'hit' }), s('circle', { cx: hx, cy: ty, r: 7.5 }),
+        s('path', { d: `M${hx},${ty - 3.5} v7 M${hx - 2.4},${ty - 1.4} l2.4,-2.4 2.4,2.4 M${hx - 2.4},${ty + 1.4} l2.4,2.4 2.4,-2.4` }));
+      svg.append(gt);
+    }
   }
 
   // ---- footer: span dimension under the airframe; colour bar bottom-left; scale bar bottom-right ----

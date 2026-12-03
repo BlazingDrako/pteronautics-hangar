@@ -57,7 +57,7 @@ The mockup of Design mode is `mockups/workspace.html` (open `/mockups/workspace.
 
 ## Status (2 December 2026)
 
-Built:
+Built in the first pass:
 
 - **Shell** (`src/ui/shell.js`): the sidebar, the modes, the ⌘K palette and the File menu, around every page. Older pages draw inside it through `shellPage` (`src/ui/pages.js`), which removes their headers and moves their controls to the top bar.
 - **Design mode** (`src/ui/workspace.js`): the canvas with air flow and tip vortices, wingtip and wing-position handles, the dashed outline of the previous design, the design driver card with ranked fixes (`src/analyses/drivers.js`), tape gauges, the inspector with scrubbing and "Your last edit", undo/redo, and the analyses drawer. The lens panels, stat strip and requirements table are gone.
@@ -66,9 +66,13 @@ Built:
 - **Hangar**: only the live vehicles, each with its figures and its limiting requirement.
 - Tests: `tests/works/drivers.tests.js` covers the driver, the sizing chart and each class's modes.
 
-Not done yet, or done differently:
+Built after the first pass (2 December 2026):
 
-- Compare is still its own page (Snapshots and compare, in the sidebar), not a ghost toggle in Design mode.
-- Libraries are still pages, reached from a link in the inspector, not pickers.
-- Explore's Map and Sensitivity remain inside the Trade study tab rather than merged into one view.
-- There is no tail-arm handle yet. The launcher's Design mode is its existing stack page inside the shell, not a canvas-first rebuild.
+- **Compare** is a toggle in Design mode: the seed or a snapshot drawn dashed under the design, with an "Against" section in the inspector. The full comparison page stays, one click away in the same menu.
+- **Libraries** are pickers in the inspector (section, construction, cells, motor class); the library pages remain for browsing.
+- **Explore** has Sizing chart · Sweep · Map · Sensitivity · Optimise as tabs, each trade study its own route.
+- A **tail-arm handle** drags the tailplane and fin together.
+- The **launcher's Design mode** is canvas first: the stack to scale with selectable parts, Ascent and Δv budget as levels, the inspector, gauges, undo.
+- The **3D view** keeps its controls under the view switch (it no longer moves it), and draws horseshoe vortices, the rolled-up tip vortices, the downwash and the slipstream.
+
+Left: the launcher has no design-driver levers (its card names the limiting requirement only), and Compare draws only from above (choosing it switches 3D back to Above).

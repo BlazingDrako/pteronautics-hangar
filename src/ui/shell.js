@@ -36,7 +36,8 @@ export function modesFor(doc) {
 export function exploreTabs(doc) {
   const id = doc.id, t = [];
   if (hasSizing(doc)) t.push({ id: 'sizing', label: 'Sizing chart', href: `#/v/${id}/explore` });
-  t.push({ id: 'trade', label: 'Trade study', href: `#/v/${id}/trade` }, { id: 'optimize', label: 'Optimise', href: `#/v/${id}/optimize` });
+  t.push({ id: 'trade', label: 'Sweep', href: `#/v/${id}/trade` }, { id: 'map', label: 'Map', href: `#/v/${id}/map` },
+    { id: 'sens', label: 'Sensitivity', href: `#/v/${id}/sensitivity` }, { id: 'optimize', label: 'Optimise', href: `#/v/${id}/optimize` });
   return t;
 }
 export function subnav(tabs, active, ...right) {
@@ -229,7 +230,8 @@ function commands(doc, { onPart, onPath } = {}) {
   if (doc) {
     for (const m of modesFor(doc)) out.push({ t: m.label, s: 'Mode', run: go(m.href.slice(1)) });
     if (hasSizing(doc)) out.push({ t: 'Sizing chart', s: 'Explore', run: go(`/v/${doc.id}/explore`) });
-    out.push({ t: 'Trade study', s: 'Explore', run: go(`/v/${doc.id}/trade`) }, { t: 'Optimise', s: 'Explore', run: go(`/v/${doc.id}/optimize`) },
+    out.push({ t: 'Sweep one value', s: 'Explore', run: go(`/v/${doc.id}/trade`) }, { t: 'Map two values', s: 'Explore', run: go(`/v/${doc.id}/map`) },
+      { t: 'Sensitivity', s: 'Explore', run: go(`/v/${doc.id}/sensitivity`) }, { t: 'Optimise', s: 'Explore', run: go(`/v/${doc.id}/optimize`) },
       { t: 'Requirements', s: 'Page', run: go(`/v/${doc.id}/requirements`) }, { t: 'Snapshots and compare', s: 'Page', run: go(`/v/${doc.id}/compare`) });
     for (const c of doc.components) out.push({ t: c.name, s: 'Part', run: () => { if (onPart) onPart(c.id); else { wantPart(doc.id, c.id); location.hash = '#/v/' + doc.id; } } });
     try {

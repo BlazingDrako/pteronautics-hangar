@@ -1,17 +1,20 @@
-// The launcher workspace: the stack and its parts on the left, the ascent, the vehicle to scale or the Δv budget in the
-// centre, the coupling graph on the right, the key numbers and the requirements along the bottom. Every edit reruns
-// the launch-vehicle graph (stack → staging, ascent → orbit).
-import { h, s, icon, brand, themeButton, fx, fsig, pct, minus, ago, toast } from './dom.js';
-import { COMPONENT_TYPES, applyEdit, LAUNCH_DEFAULTS } from '../model/vehicle.js';
-import { saveVehicle, downloadVehicle, resetVehicle, isModified } from '../model/store.js';
-import { seeds } from '../model/seeds.js';
+// The launcher in Design mode, canvas first like the aircraft: the stack drawn large and to scale (click a part to
+// edit it), Ascent and Δv budget as the other levels of the canvas, the part and the mission in the inspector, and the
+// key numbers against their requirements along the bottom. Every edit reruns the launch-vehicle graph
+// (stack → staging, ascent → orbit), with undo.
+import { h, s, icon, fx, fsig, minus, toast } from './dom.js';
+import { COMPONENT_TYPES, applyEdit, getPath, LAUNCH_DEFAULTS, clone } from '../model/vehicle.js';
+import { saveVehicle } from '../model/store.js';
 import { noteEdit, recordStatuses, describeEdit } from '../model/history.js';
 import { CouplingGraph } from '../engine/graph.js';
 import { analysisNodes } from '../analyses/classes.js';
-import { graphSvg, graphSummary } from './graphView.js';
-import { chart, extent } from './charts.js';
+import { readMetric } from '../analyses/requirements.js';
+import { limiting } from '../analyses/drivers.js';
+import { graphSvg } from './graphView.js';
+import { chart } from './charts.js';
+import { frame, statusPill } from './shell.js';
 
-const VIEWS = [{ id: 'ascent', label: 'Ascent' }, { id: 'vehicle', label: 'Vehicle' }, { id: 'budget', label: 'Δv budget' }];
+const LEVELS = [{ id: 'vehicle', label: 'Vehicle' }, { id: 'ascent', label: 'Ascent' }, { id: 'budget', label: 'Δv budget' }];
 const MISSION = [
   { key: 'orbitAltitude', label: 'Target orbit (circular)', unit: 'km', min: 150, max: 2000, step: 10 },
   { key: 'inclination', label: 'Inclination', unit: '°', min: 0, max: 180, step: 0.1 },
@@ -19,124 +22,260 @@ const MISSION = [
   { key: 'payload', label: 'Payload', unit: 'kg', min: 0, max: 1e5, step: 1 },
   { key: 'stage1Angle', label: 'Flight-path angle at stage 1 burnout', unit: '°', min: 5, max: 45, step: 0.5 },
 ];
+const GAUGES = [['orbit.payloadCapacity', 'Payload to orbit', 'kg', 0], ['orbit.dvMargin', 'Δv margin', 'm/s', 0], ['stack.TW', 'Liftoff T/W', '', 2],
+  ['ascent.qmaxKPa', 'Max-Q', 'kPa', 1], ['ascent.gmax', 'Peak acceleration', 'g', 2]];
+const fmtIn = v => (typeof v === 'number' ? minus(String(+(+v).toPrecision(6))) : String(v));
+const parseNum = t => +String(t).trim().replace(/−/g, '-').replace(',', '.');
 
 export function renderLauncher(root, doc) {
   const graph = new CouplingGraph(analysisNodes(doc));
-  const ui = { sel: doc.components[0]?.id, view: 'ascent' };
-  let saveTimer = 0;
-  const tree = h('div', { class: 'pnl tree' }), editor = h('div', { class: 'pnl pnl-pad' }), mission = h('div', { class: 'pnl pnl-pad' });
-  const crumbs = h('nav', { class: 'crumbs', 'aria-label': 'View' }), canvas = h('div', { class: 'canvas lv-canvas' });
-  const graphHead = h('span', { style: { fontSize: '12px', fontWeight: '500' } }), graphBox = h('div'), budget = h('div', { class: 'pnl pnl-pad' });
-  const stats = h('div', { class: 'stats' }), reqs = h('section', { class: 'pnl reqs', 'aria-label': 'Requirements' }), rev = h('span', { class: 'pill' });
-  const isSeed = seeds().some(v => v.id === doc.id);
-  root.replaceChildren(h('div', { class: 'ws' },
-    h('header', { class: 'topbar' }, brand({ compact: true }), h('span', { class: 'vsep' }),
-      h('div', { class: 'row', style: { gap: '4px' } }, h('a', { class: 'vtab', href: '#/' }, icon('back'), 'Hangar'), h('span', { class: 'vtab on' }, h('span', { class: 'dot' }), doc.name),
-        h('span', { class: 'vsep' }), h('a', { class: 'vtab', href: '#/orbit/' + doc.id, title: `Size ${doc.name}'s payload to orbit in the Orbit tab` }, icon('orbit'), 'Orbit')),
-      h('span', { class: 'grow' }), rev,
-      h('a', { class: 'btn small', href: `#/v/${doc.id}/trade` }, icon('bars'), 'Trade study'),
-      h('a', { class: 'btn small', href: `#/v/${doc.id}/optimize` }, icon('bars'), 'Optimise'),
-      h('a', { class: 'btn small', href: `#/v/${doc.id}/compare` }, icon('grid'), 'Compare'),
-      h('a', { class: 'btn small', href: `#/v/${doc.id}/report` }, icon('doc'), 'Report'),
-      h('button', { class: 'btn small', type: 'button', onclick: () => downloadVehicle(doc) }, icon('download'), 'Save .json'),
-      isSeed ? h('button', { class: 'btn small', type: 'button', onclick: () => { if (confirm(`Discard your local edits to ${doc.name}?`)) { renderLauncher(root, resetVehicle(doc.id)); toast('Reset to the seeded design'); } } }, icon('reset'), 'Reset') : null,
-      themeButton('btn small')),
-    h('div', { class: 'ws-main' },
-      h('aside', { class: 'col' }, tree, editor, mission),
-      h('section', { class: 'pnl view' }, h('div', { class: 'view-bar' }, crumbs), canvas),
-      h('aside', { class: 'col right' }, h('div', { class: 'pnl pnl-pad' }, h('div', { class: 'sec-row' }, h('span', { class: 'sec' }, 'Coupling'), graphHead), graphBox), budget)),
-    stats, reqs));
+  const ui = { sel: doc.components.find(c => c.type === 'stage')?.id || doc.components[0]?.id, level: 'vehicle', drawer: false };
+  const undo = [], redo = [];
+  let saveTimer = 0, group = null, before = null, lastGood = null;
 
+  const status = statusPill();
+  status.onopen = () => { ui.drawer = !ui.drawer; paintDrawer(); };
+  const undoBtn = h('button', { class: 'sh-act', type: 'button', title: 'Undo (⌘Z)', 'aria-label': 'Undo', onclick: () => step(undo, redo) }, icon('undo'));
+  const redoBtn = h('button', { class: 'sh-act', type: 'button', title: 'Redo (⇧⌘Z)', 'aria-label': 'Redo', onclick: () => step(redo, undo) }, icon('redo'));
+  const shell = frame(root, { doc, mode: 'design', status, actions: [undoBtn, redoBtn], selected: ui.sel, onPart: id => { ui.sel = id; ui.level = 'vehicle'; paintChrome(); paintCanvas(); paintInspector(); } });
+  const view = h('div', { class: 'ds-view' });
+  const zoom = h('nav', { class: 'ds-chip ds-zoom', 'aria-label': 'Zoom level' });
+  const limitEl = h('div', { class: 'lv-limit', 'aria-live': 'polite' });
+  const canvas = h('div', { class: 'ds-canvas lv' }, view, zoom, limitEl);
+  const insp = h('aside', { class: 'ds-insp', 'aria-label': 'Inspector' });
+  const gauges = h('section', { class: 'ds-gauges', 'aria-label': 'Key numbers against their requirements' });
+  const drawer = h('aside', { class: 'ds-drawer', 'aria-label': 'Analyses', hidden: true });
+  shell.main.classList.add('sh-design');
+  shell.main.append(h('div', { class: 'ds' }, canvas, insp, gauges, drawer));
+
+  const out = () => { const o = {}; for (const id of graph.order) o[id] = graph.outputs(id); return o; };
+  const values = o => Object.fromEntries(GAUGES.map(([m]) => [m, readMetric(o, m)]));
+
+  // ---------- editing, history ----------
   function edit(path, value) {
+    const t = performance.now();
+    if (!group || group.path !== path || t - group.t > 1500) { undo.push(clone(doc)); if (undo.length > 80) undo.shift(); redo.length = 0; group = { path }; before = lastGood; }
+    group.t = t;
     noteEdit(doc.id, describeEdit(doc, path, value));
     const changed = applyEdit(doc, path, value); doc.updated = new Date().toISOString();
-    graph.invalidate(changed); graph.run(doc);
-    clearTimeout(saveTimer); saveTimer = setTimeout(() => { saveVehicle(doc); paintRev(); }, 250);
+    graph.invalidate(changed); run(); save(); paintUndo();
   }
-  graph.on(ev => { const sm = graphSummary(graph); graphHead.className = sm.cls; graphHead.textContent = sm.text; graphBox.replaceChildren(graphSvg(graph));
-    if (ev.done) { const rq = graph.outputs('requirements'); if (rq) recordStatuses(doc.id, rq.list); paintOutputs(); } });
-  const out = () => { const o = {}; for (const id of graph.order) o[id] = graph.outputs(id); return o; };
-  function paintRev() { rev.replaceChildren('rev ', h('b', {}, String(doc.revision)), ` · ${doc.branch} · ${isModified(doc.id) ? 'saved locally ' + ago(doc.updated) : 'seed'}`); }
+  function step(from, to) {
+    if (!from.length) return;
+    to.push(clone(doc));
+    const snap = from.pop(); before = lastGood;
+    for (const k of Object.keys(doc)) delete doc[k];
+    Object.assign(doc, snap); doc.updated = new Date().toISOString(); group = null;
+    graph.invalidateAll(); run(); save(); paintUndo(); paintInspector();
+  }
+  function paintUndo() { undoBtn.disabled = !undo.length; redoBtn.disabled = !redo.length; }
+  function save() { clearTimeout(saveTimer); saveTimer = setTimeout(() => saveVehicle(doc), 250); }
+  function run() { view.classList.add('busy'); graph.run(doc); }
+  addEventListener('keydown', e => {
+    if (!canvas.isConnected || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z' || /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName)) return;
+    e.preventDefault(); if (e.shiftKey) step(redo, undo); else step(undo, redo);
+  });
+  graph.on(ev => {
+    status.follow(graph);
+    if (ui.drawer) paintDrawer();
+    view.classList.toggle('busy', !graph.isCurrent());
+    if (!graph.isCurrent()) return;
+    const o = out(); lastGood = values(o);
+    if (o.requirements) recordStatuses(doc.id, o.requirements.list);
+    shell.follow(graph);
+    paintCanvas(); paintGauges(); paintLimit(); paintDerived();
+  });
+  addEventListener('themechange', () => { if (canvas.isConnected) paintCanvas(); });
 
-  // ---------- left ----------
-  function paintTree() {
-    const o = out(), st = o.stack;
-    const val = c => c.type === 'stage' ? `${fx((c.dry + c.propellant) / 1000, 2)} t` : c.type === 'rocketEngine' ? `${c.count} × ${fx((c.thrustVac || c.thrustSL) / 1000, 1)} kN` : c.type === 'fairing' ? `⌀ ${fx(c.diameter, 2)} m` : '';
-    const sorted = doc.components.slice().sort((a, b) => a.x - b.x);
-    tree.replaceChildren(h('div', { class: 'sec' }, `${doc.name} · stack, top down`),
-      h('button', { class: 'tree-item' + (ui.sel === 'payload' ? ' on' : ''), type: 'button', onclick: () => { ui.sel = 'payload'; paintTree(); paintEditor(); } }, 'Payload', h('span', { class: 'v' }, `${fx(doc.mission.payload, 0)} kg`)),
-      ...sorted.map(c => h('button', { class: 'tree-item' + (ui.sel === c.id ? ' on' : ''), type: 'button', onclick: () => { ui.sel = c.id; paintTree(); paintEditor(); } }, (c.type === 'rocketEngine' ? '  ' : '') + c.name, h('span', { class: 'v' }, val(c)))),
-      h('div', { class: 'tree-item', style: { cursor: 'default' } }, h('b', {}, 'Liftoff mass'), h('span', { class: 'v' }, st ? `${fx(st.liftoff / 1000, 2)} t` : '—')));
+  // ---------- inspector ----------
+  function numRow(label, unit, value, { min, max, step }, onSet, path) {
+    const inp = h('input', { class: 'ins-in num', type: 'text', inputmode: 'decimal', value: fmtIn(value), 'aria-label': label + (unit ? ` (${unit})` : ''), spellcheck: 'false' });
+    const commit = v => { if (!isFinite(v) || v < min || v > max) { inp.classList.add('invalid'); toast(`${label} takes ${fsig(min, 4)} to ${fsig(max, 4)}${unit ? ' ' + unit : ''}`, true); return; } inp.classList.remove('invalid'); inp.value = fmtIn(v); onSet(v); };
+    inp.addEventListener('change', () => commit(inp.value.trim() === '' ? NaN : parseNum(inp.value)));
+    inp.addEventListener('keydown', e => {
+      if (e.key === 'Enter') inp.blur();
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const v0 = parseNum(inp.value); if (isFinite(v0)) commit(+Math.min(max, Math.max(min, v0 + (e.key === 'ArrowUp' ? 1 : -1) * step * (e.shiftKey ? 10 : 1))).toPrecision(10)); }
+    });
+    return h('div', { class: 'ins-row', 'data-path': path }, h('label', { class: 'ins-l static' }, label), h('span', { class: 'ins-v' }, inp, unit ? h('span', { class: 'ins-u' }, unit) : null));
   }
-  const field = (label, unit, value, { min, max, step }, onChange) => {
-    const inp = h('input', { class: 'num', type: 'number', min, max, step, value: +(+value).toPrecision(6), 'aria-label': label + (unit ? ` (${unit})` : '') });
-    inp.addEventListener('change', () => { const v = +inp.value; if (inp.value === '' || !isFinite(v) || v < min || v > max) { inp.classList.add('invalid'); toast(`${label} must be between ${min} and ${max}${unit ? ' ' + unit : ''}`, true); return; } inp.classList.remove('invalid'); onChange(v); });
-    return h('div', { class: 'field' }, h('div', { class: 'field-top' }, h('label', {}, label), h('span', { class: 'row', style: { gap: '6px' } }, inp, h('span', { class: 'unit' }, unit || ''))));
-  };
-  function paintEditor() {
-    if (ui.sel === 'payload') { editor.replaceChildren(h('div', { class: 'sec', style: { marginBottom: '10px' } }, 'Payload'), field('Payload mass', 'kg', doc.mission.payload, MISSION[3], v => edit('mission.payload', v)), h('p', { class: 'note' }, 'The payload capacity to the target orbit is computed in the Orbit node; this is the mass the stack is sized and flown with.')); return; }
-    const c = doc.components.find(x => x.id === ui.sel); if (!c) { editor.replaceChildren(); return; }
-    const T = COMPONENT_TYPES[c.type];
-    editor.replaceChildren(h('div', { class: 'sec-row' }, h('span', { class: 'sec' }, c.name), h('span', { class: 'muted', style: { fontSize: '12px' } }, T.label)),
-      ...T.params.map(p => {
-        if (p.kind === 'number') return field(p.label, p.unit, c[p.key], p, v => edit(`${c.id}.${p.key}`, v));
-        if (p.kind === 'choice') return h('div', { class: 'field' }, h('div', { class: 'field-top' }, h('label', {}, p.label), h('select', { class: 'txt', onchange: e => edit(`${c.id}.${p.key}`, e.target.value) }, p.options.map(o => h('option', { value: o, selected: o === c[p.key] }, o)))));
-        const inp = h('input', { class: 'txt', type: 'text', value: c[p.key] }); inp.addEventListener('change', () => edit(`${c.id}.${p.key}`, inp.value.trim()));
-        return h('div', { class: 'field' }, h('div', { class: 'field-top' }, h('label', {}, p.label), inp));
-      }),
-      ...(c.type === 'rocketEngine' ? [h('p', { class: 'note' }, 'An engine belongs to the stage whose length holds its position x. A vacuum thrust of 0 means sea-level thrust / 0.88.')] : []));
+  function paintInspector() {
+    shell.select(ui.sel);
+    const c = doc.components.find(x => x.id === ui.sel), secs = [];
+    if (c) {
+      const T = COMPONENT_TYPES[c.type];
+      secs.push(h('div', { class: 'ins-title' }, h('h2', {}, c.name), h('p', { class: 'ins-sub' }, T.label)),
+        h('div', { class: 'ins-sec' }, ...T.params.map(p => {
+          const path = `${c.id}.${p.key}`;
+          if (p.kind === 'number') return numRow(p.label, p.unit, c[p.key], p, v => edit(path, v), path);
+          if (p.kind === 'choice') return h('div', { class: 'ins-row', 'data-path': path }, h('label', { class: 'ins-l static' }, p.label),
+            h('span', { class: 'ins-v' }, h('select', { class: 'ins-sel', 'aria-label': p.label, onchange: e => edit(path, e.target.value) }, p.options.map(o => h('option', { value: o, selected: o === c[p.key] }, o)))));
+          const inp = h('input', { class: 'ins-in txt', type: 'text', value: c[p.key] ?? '', 'aria-label': p.label, spellcheck: 'false' });
+          inp.addEventListener('change', () => edit(path, inp.value.trim())); inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
+          return h('div', { class: 'ins-row wide', 'data-path': path }, h('label', { class: 'ins-l static' }, p.label), h('span', { class: 'ins-v' }, inp));
+        }), c.type === 'rocketEngine' ? h('p', { class: 'ins-note' }, 'An engine belongs to the stage whose length holds its position x. A vacuum thrust of 0 means sea-level thrust ÷ 0.88.') : null),
+        h('div', { class: 'ins-sec ins-derived' }));
+    }
+    const mission = h('details', { class: 'ins-sec ins-fold', open: true }, h('summary', {}, 'Mission'),
+      ...MISSION.map(m => numRow(m.label, m.unit, doc.mission[m.key] ?? LAUNCH_DEFAULTS[m.key], m, v => edit('mission.' + m.key, v), 'mission.' + m.key)));
+    insp.replaceChildren(...secs, mission);
+    paintDerived();
   }
-  function paintMission() {
-    mission.replaceChildren(h('div', { class: 'sec-row' }, h('span', { class: 'sec' }, 'Mission'), h('span', { style: { fontSize: '12px', color: 'var(--accent)' } }, doc.mission.orbit || `${doc.mission.orbitAltitude} km`)),
-      ...MISSION.filter(m => m.key !== 'payload').map(m => field(m.label, m.unit, doc.mission[m.key] ?? LAUNCH_DEFAULTS[m.key], m, v => edit('mission.' + m.key, v))));
+  function paintDerived() {
+    const box = insp.querySelector('.ins-derived'), c = doc.components.find(x => x.id === ui.sel);
+    if (!box || !c) return;
+    const o = out(), rows = [], sg = o.staging?.stages || [];
+    if (c.type === 'stage') {
+      const r = sg.find(x => x.name === c.name) || sg[doc.components.filter(x => x.type === 'stage').sort((a, b) => b.x - a.x).indexOf(c)];
+      rows.push(['Mass fraction', fx(c.propellant / (c.propellant + c.dry), 3)], ['Fineness, length ÷ diameter', fx(c.length / c.diameter, 1)]);
+      if (r) rows.push(['Mass at ignition', `${fx(r.m0, 0)} kg`], ['Mass ratio', fx(r.MR, 2)], ['Ideal Δv', `${fx(r.dv, 0)} m/s`], ['T/W at ignition', fx(r.TW0, 2)]);
+    }
+    if (c.type === 'rocketEngine') rows.push(['Total thrust, vacuum', `${fx(c.count * (c.thrustVac || c.thrustSL / 0.88) / 1000, 1)} kN`], ['Thrust-to-weight of the engines', fx(c.count * (c.thrustVac || c.thrustSL / 0.88) / (c.count * c.mass * 9.80665), 0)]);
+    box.hidden = !rows.length;
+    box.replaceChildren(...rows.map(([k, v]) => h('div', { class: 'ins-row calc' }, h('span', { class: 'ins-l static' }, k), h('span', { class: 'ins-v' }, h('span', { class: 'num' }, v)))));
   }
 
-  // ---------- centre ----------
-  function paintCrumbs() { crumbs.replaceChildren(...VIEWS.map(v => h('button', { class: 'crumb' + (ui.view === v.id ? ' on' : ''), type: 'button', onclick: () => { ui.view = v.id; paintCrumbs(); paintCanvas(); } }, v.label))); }
+  // ---------- gauges and the limiting requirement ----------
+  function paintGauges() {
+    const o = out(), list = o.requirements?.list || [];
+    gauges.replaceChildren(...GAUGES.map(([metric, label, unit, d]) => {
+      const v = readMetric(o, metric), reqs = list.filter(r => r.metric === metric && isFinite(r.target));
+      const worst = reqs.find(r => r.status === 'fail') || reqs.find(r => r.status === 'marginal') || reqs[0], st = worst ? worst.status : 'none';
+      const pts = [v, ...reqs.map(r => r.target), ...(metric === 'orbit.dvMargin' ? [0] : [])].filter(isFinite);
+      let lo = Math.min(...pts), hi = Math.max(...pts);
+      const pad = Math.max(0.25 * (hi - lo), 0.14 * Math.max(Math.abs(hi), Math.abs(lo)), 1e-6);
+      lo -= pad; hi += pad; if (lo < 0 && Math.min(...pts) >= 0) lo = Math.max(lo, 0);
+      const at = x => ((x - lo) / (hi - lo) * 100).toFixed(2) + '%';
+      const bad = metric === 'orbit.dvMargin' ? [{ op: '>=', target: 0 }] : reqs;
+      const tape = h('div', { class: 'tape' }, h('span', { class: 'base' }),
+        ...bad.map(r => r.op === '>=' ? h('span', { class: 'bad', style: { left: '0', width: at(r.target) } }) : h('span', { class: 'bad', style: { left: at(r.target), right: '0' } })),
+        ...bad.map(r => h('span', { class: 'req', style: { left: at(r.target) } })),
+        isFinite(v) ? h('span', { class: 'val ' + (metric === 'orbit.dvMargin' ? (v < 0 ? 'fail' : 'met') : st), style: { left: at(v) } }) : null);
+      const b = before?.[metric], dv = isFinite(b) && isFinite(v) ? v - b : null, tiny = dv == null || Math.abs(dv) < 10 ** -(d + 1) * 5;
+      const title = reqs.length ? reqs.map(r => `${r.id} ${r.title}: ${r.op === '>=' ? '≥' : '≤'} ${fsig(r.target, 4)} ${r.unit || ''}`).join('\n') : metric === 'orbit.dvMargin' ? 'The stack must have at least the Δv the orbit needs' : 'No requirement on this number';
+      return h('div', { class: 'g', title },
+        h('div', { class: 'k' }, label), h('div', { class: 'v' }, h('b', { class: 'num ' + st }, isFinite(v) ? minus(v.toFixed(d)) : '—'), h('u', {}, unit),
+          dv == null ? null : h('em', { class: 'num flat' }, tiny ? '±0' : (dv > 0 ? '+' : minus('-')) + Math.abs(dv).toFixed(d))),
+        tape);
+    }));
+  }
+  function paintLimit() {
+    const rq = out().requirements, lim = rq ? limiting(rq.list) : null;
+    limitEl.hidden = !lim;
+    if (!lim) return;
+    const r = lim.req, by = r.value - r.target;
+    const txt = lim.kind === 'met' ? `All ${rq.total} requirements met. Least margin: ${r.title.toLowerCase()}, ${fsig(Math.abs(r.margin) * 100, 2)}%.`
+      : `${r.title} ${lim.kind === 'fail' ? 'fails' : 'is marginal'}: ${fsig(r.value, 4)} against ${r.op === '>=' ? '≥' : '≤'} ${fsig(r.target, 4)} ${r.unit || ''}`.trim();
+    limitEl.className = 'lv-limit ' + lim.kind;
+    limitEl.replaceChildren(h('i', { class: 'flag ' + lim.kind }), h('span', {}, txt), lim.kind !== 'met' && isFinite(by) ? h('b', { class: 'num' }, `${by > 0 ? '+' : minus('-')}${fsig(Math.abs(by), 3)}`) : null);
+    limitEl.title = `${r.id}: ${r.title}`;
+  }
+
+  // ---------- canvas ----------
+  function paintChrome() {
+    zoom.replaceChildren(...LEVELS.map(l => h('button', { type: 'button', class: ui.level === l.id ? 'on' : '', 'aria-current': ui.level === l.id ? 'true' : null,
+      onclick: () => { ui.level = l.id; paintChrome(); paintCanvas(); } }, l.label)));
+  }
+  let lastSize = '';
   function paintCanvas() {
     const o = out();
-    canvas.classList.toggle('busy', !graph.isCurrent());
+    canvas.classList.toggle('pane-on', ui.level !== 'vehicle');
+    lastSize = view.clientWidth + 'x' + view.clientHeight;
+    if (!o.stack) { view.replaceChildren(h('div', { class: 'level-pane' }, h('div', { class: 'placeholder' }, failText() || 'Computing…'))); return; }
+    if (ui.level === 'vehicle') { view.replaceChildren(stackView(o)); return; }
     const pane = (...kids) => h('div', { class: 'level-pane' }, ...kids);
-    if (!o.ascent || !o.stack) { canvas.replaceChildren(pane(h('div', { class: 'placeholder' }, failText() || 'Computing…'))); return; }
-    const a = o.ascent, kv = (k, v) => h('div', {}, h('span', {}, k), h('b', {}, v));
-    if (ui.view === 'ascent') {
-      const tr = a.track, ev = a.events.filter(e => !/ignition/.test(e.name));
-      const path = chart({ w: 900, h: 300, x: [0, Math.max(...tr.map(p => p.x)) / 1000 * 1.04], y: [0, Math.max(...tr.map(p => p.h), (o.orbit?.altitude ?? 0) * 1000) / 1000 * 1.12], xLabel: 'Downrange (km)', yLabel: 'Altitude (km)', label: 'Ascent trajectory',
-        series: [{ pts: tr.map(p => [p.x / 1000, p.h / 1000]), cls: 's-accent' }], hlines: o.orbit ? [{ y: o.orbit.altitude, label: `target orbit ${fx(o.orbit.altitude, 0)} km`, cls: 's-target', color: 'var(--text-2)' }] : [],
-        points: ev.map(e => ({ x: e.x / 1000, y: e.h / 1000, color: 'var(--hl)' })) });
-      const vq = chart({ w: 900, h: 220, x: [0, Math.max(...tr.map(p => p.t))], y: [0, Math.max(...tr.map(p => p.v)) * 1.08], xLabel: 'Time (s)', yLabel: 'Speed (m/s)', label: 'Speed and dynamic pressure',
-        series: [{ pts: tr.map(p => [p.t, p.v]), cls: 's-accent' }, { pts: tr.map(p => [p.t, p.q / a.qmax * Math.max(...tr.map(x => x.v)) * 0.6]), cls: 's-hl' }],
-        legend: [{ label: 'Speed', cls: 's-accent' }, { label: `Dynamic pressure (scaled; Max-Q ${fx(a.qmax / 1000, 1)} kPa)`, cls: 's-hl' }],
-        marks: a.events.filter(e => /burnout/i.test(e.name)).map((e, k) => ({ x: e.t, label: e.name.replace(' · separation', ''), cls: 's-muted', row: k })) });
-      canvas.replaceChildren(pane(h('h3', {}, 'Ascent · gravity turn'),
-        h('div', { class: 'note' }, `Vertical to 50 m/s, a ${fx(a.kickAngle, 2)}° pitch kick (solved so stage 1 burns out at ${fx(doc.mission.stage1Angle ?? 22, 1)}°), then a gravity turn with thrust along the velocity. Points mark the events.`),
-        h('div', { class: 'plot-card' }, h('h4', {}, 'Trajectory'), path), h('div', { class: 'plot-card' }, h('h4', {}, 'Speed and dynamic pressure'), vq),
-        h('div', { class: 'kv' }, ...a.events.map(e => kv(e.name, `T+${fx(e.t, 0)} s · ${fx(e.h / 1000, 1)} km · ${fx(e.v, 0)} m/s`)), kv('Max-Q', `${fx(a.qmax / 1000, 1)} kPa at ${fx(a.hq / 1000, 1)} km`), kv('Peak acceleration', `${fx(a.gmax, 2)} g`))));
-    } else if (ui.view === 'vehicle') canvas.replaceChildren(pane(h('h3', {}, 'Vehicle · side view to scale'), h('div', { class: 'plot-card' }, stackSvg(o)), stageTable(o)));
-    else canvas.replaceChildren(pane(h('h3', {}, 'Δv budget'), budgetBars(o), stageTable(o)));
+    if (!o.ascent) { view.replaceChildren(pane(h('div', { class: 'placeholder' }, failText() || 'Computing…'))); return; }
+    if (ui.level === 'ascent') view.replaceChildren(pane(...ascentPane(o)));
+    else view.replaceChildren(pane(h('h3', {}, 'Δv budget'), budgetBars(o), stageTable(o)));
   }
+  new ResizeObserver(() => { if (canvas.isConnected && ui.level === 'vehicle' && view.clientWidth + 'x' + view.clientHeight !== lastSize) requestAnimationFrame(paintCanvas); }).observe(view);
   const failText = () => { const f = graph.order.find(id => graph.state.get(id).state === 'failed'); return f ? `${graph.nodes.get(f).label}: ${graph.state.get(f).error}` : null; };
-  function stackSvg(o) {
-    const comps = doc.components, top = Math.min(...comps.map(c => c.x)) - 1, bottom = Math.max(...comps.filter(c => c.type === 'stage').map(c => c.x + c.length)) + 1.2;
-    const D = Math.max(...comps.filter(c => c.diameter).map(c => c.diameter)), W = 900, H = 260, k = Math.min((W - 60) / (bottom - top), (H - 40) / (D * 1.6));
-    const X = x => 30 + (x - top) * k, cy = H / 2;
-    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `${doc.name} side view` });
-    svg.append(s('line', { x1: 20, x2: W - 20, y1: cy, y2: cy, class: 'grid-l' }));
-    const fair = comps.find(c => c.type === 'fairing'), st = comps.filter(c => c.type === 'stage').sort((a, b) => a.x - b.x);
-    if (fair && st[0]) { const r = fair.diameter / 2 * k, x1 = X(st[0].x); svg.append(s('path', { d: `M${X(fair.x - 1.2)},${cy} C${X(fair.x - 0.6)},${cy - r} ${X(fair.x)},${cy - r} ${X(fair.x + 0.6)},${cy - r} L${x1},${cy - r} L${x1},${cy + r} L${X(fair.x + 0.6)},${cy + r} C${X(fair.x)},${cy + r} ${X(fair.x - 0.6)},${cy + r} ${X(fair.x - 1.2)},${cy} Z`, class: 'pf-wing' })); }
-    for (const c of st) {
-      const r = c.diameter / 2 * k, f = c.propellant / (c.propellant + c.dry);
-      svg.append(s('rect', { x: X(c.x), y: cy - r, width: c.length * k, height: 2 * r, rx: 3, class: 'pf-wing' }));
-      svg.append(s('rect', { x: X(c.x) + 0.08 * c.length * k, y: cy - r * 0.8, width: c.length * k * 0.84 * f, height: 1.6 * r, rx: 2, style: 'fill:var(--accent-soft);stroke:var(--accent);stroke-width:1' }));
-      svg.append(s('text', { x: X(c.x) + c.length * k / 2, y: cy + r + 16, class: 'ax-t', 'text-anchor': 'middle' }, `${c.name} · ${fx((c.dry + c.propellant) / 1000, 1)} t`));
-    }
+
+  // the stack, to scale, nose left; each part selectable
+  function stackView(o) {
+    const W = view.clientWidth || 900, H = view.clientHeight || 600, comps = doc.components;
+    const st = comps.filter(c => c.type === 'stage').sort((a, b) => a.x - b.x), fair = comps.find(c => c.type === 'fairing');
+    const nose = fair ? fair.x - 1.2 : Math.min(...comps.map(c => c.x)), D0 = st[st.length - 1]?.diameter || 1, plume = 3.2 * D0, tail = Math.max(...st.map(c => c.x + c.length)) + 1.1 + plume;
+    const D = Math.max(...comps.filter(c => c.diameter).map(c => c.diameter), 1);
+    const padL = 150, padR = 40, top = 70, bottom = 170;
+    const k = Math.min((W - padL - padR) / (tail - nose), (H - top - bottom) / (D * 3.2));
+    const X = x => padL + (x - nose) * k + ((W - padL - padR) - (tail - nose) * k) / 2, cy = top + (H - top - bottom) / 2;
+    const svg = s('svg', { viewBox: `0 0 ${W} ${H}`, class: 'lv-svg', role: 'img', 'aria-label': `${doc.name}, side view to scale. Click a part to edit it.` });
+    const defs = s('defs', {});
+    defs.append(s('linearGradient', { id: 'lv-plume', x1: 0, x2: 1, y1: 0, y2: 0 }, s('stop', { offset: 0, 'stop-color': 'var(--hl)', 'stop-opacity': 0.55 }), s('stop', { offset: 0.35, 'stop-color': '#f2a541', 'stop-opacity': 0.28 }), s('stop', { offset: 1, 'stop-color': '#f2a541', 'stop-opacity': 0 })),
+      s('linearGradient', { id: 'lv-body', x1: 0, x2: 0, y1: 0, y2: 1 }, s('stop', { offset: 0, 'stop-color': 'var(--text)', 'stop-opacity': 0.1 }), s('stop', { offset: 0.45, 'stop-color': 'var(--text)', 'stop-opacity': 0.03 }), s('stop', { offset: 1, 'stop-color': 'var(--text)', 'stop-opacity': 0.08 })));
+    svg.append(defs, s('line', { x1: 24, x2: W - 24, y1: cy, y2: cy, class: 'lv-axis' }));
+    const part = (c, ...els) => {
+      const g = s('g', { class: 'lv-part' + (ui.sel === c.id ? ' on' : ''), 'data-part': c.id, tabindex: 0, role: 'button', 'aria-label': `${c.name}: edit` }, ...els);
+      g.addEventListener('click', () => { ui.sel = c.id; paintInspector(); paintCanvas(); });
+      g.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); ui.sel = c.id; paintInspector(); paintCanvas(); } });
+      svg.append(g);
+    };
+    // engines and their plumes first, under the stages
     for (const e of comps.filter(c => c.type === 'rocketEngine')) {
       const host = st.find(c => e.x >= c.x && e.x <= c.x + c.length); if (!host) continue;
-      const xe = X(host.x + host.length), r = host.diameter / 2 * k * 0.7;
-      svg.append(s('path', { d: `M${xe},${cy - r * 0.4} L${xe + 0.9 * k},${cy - r} L${xe + 0.9 * k},${cy + r} L${xe},${cy + r * 0.4} Z`, style: 'fill:var(--hl-soft);stroke:var(--hl);stroke-width:1' }));
-      svg.append(s('text', { x: xe + 0.45 * k, y: cy - r - 6, class: 'ax-t', 'text-anchor': 'middle' }, `${e.count}×`));
+      const xe = X(host.x + host.length), r = host.diameter / 2 * k, last = host === st[st.length - 1], bell = Math.min(1.1, 0.5 + 0.35 * host.diameter) * k;
+      const els = [];
+      const P = plume * k;
+      if (last) els.push(s('path', { class: 'lv-plume', d: `M${xe + bell},${cy - r * 0.62} C${xe + bell + 0.28 * P},${cy - r * 0.9} ${xe + bell + 0.66 * P},${cy - r * 0.35} ${xe + bell + P},${cy} C${xe + bell + 0.66 * P},${cy + r * 0.35} ${xe + bell + 0.28 * P},${cy + r * 0.9} ${xe + bell},${cy + r * 0.62} Z`, fill: 'url(#lv-plume)' }));
+      const n = Math.min(e.count, 3), rr = r * (n > 1 ? 0.34 : 0.62);
+      for (let i = 0; i < n; i++) {
+        const yc = cy + (n > 1 ? (i - (n - 1) / 2) * r * 0.62 : 0);
+        els.push(s('path', { class: 'lv-bell', d: `M${xe},${yc - rr * 0.45} C${xe + bell * 0.4},${yc - rr * 0.5} ${xe + bell * 0.7},${yc - rr} ${xe + bell},${yc - rr} L${xe + bell},${yc + rr} C${xe + bell * 0.7},${yc + rr} ${xe + bell * 0.4},${yc + rr * 0.5} ${xe},${yc + rr * 0.45} Z` }));
+      }
+      if (last) els.push(s('text', { x: xe + bell + 4, y: cy - r - 12, class: 'lv-t sm' }, `${e.count} × ${fx((e.thrustVac || e.thrustSL / 0.88) / 1000, 0)} kN`));
+      part(e, ...els);
     }
+    if (fair && st[0]) {
+      const r = fair.diameter / 2 * k, x0 = X(nose), x1 = X(st[0].x);
+      part(fair, s('path', { class: 'lv-body', d: `M${x0},${cy} C${x0 + 0.25 * (x1 - x0)},${cy - r * 0.95} ${x0 + 0.5 * (x1 - x0)},${cy - r} ${x0 + 0.62 * (x1 - x0)},${cy - r} L${x1},${cy - r} L${x1},${cy + r} L${x0 + 0.62 * (x1 - x0)},${cy + r} C${x0 + 0.5 * (x1 - x0)},${cy + r} ${x0 + 0.25 * (x1 - x0)},${cy + r * 0.95} ${x0},${cy} Z` }),
+        s('rect', { class: 'lv-pay', x: x0 + 0.42 * (x1 - x0), y: cy - r * 0.5, width: 0.48 * (x1 - x0), height: r, rx: 3 }),
+        s('text', { x: x0 + 0.66 * (x1 - x0), y: cy + 4, class: 'lv-t sm', 'text-anchor': 'middle' }, `${fx(doc.mission.payload, 0)} kg`),
+        s('text', { x: x0 - 12, y: cy + 4, class: 'lv-t', 'text-anchor': 'end' }, fair.name));
+    }
+    const sg = o.staging?.stages || [], Dmax = Math.max(...st.map(c => c.diameter));
+    st.forEach((c, i) => {
+      const r = c.diameter / 2 * k, f = c.propellant / (c.propellant + c.dry), x0 = X(c.x), L = c.length * k;
+      // propellant: fuel forward, oxidiser aft (about 1 : 2.3 by volume for LOX/RP-1), across most of the length
+      const tx = x0 + 0.06 * L, tl = 0.86 * L * Math.min(1, f + 0.02), cut = tx + tl * 0.36;
+      const row = sg.find(x => x.name === c.name);
+      part(c, s('rect', { class: 'lv-body', x: x0, y: cy - r, width: L, height: 2 * r, rx: Math.min(4, r * 0.2) }),
+        s('rect', { class: 'lv-fuel', x: tx, y: cy - r * 0.78, width: cut - tx, height: 1.56 * r, rx: 2 }),
+        s('rect', { class: 'lv-ox', x: cut + 2, y: cy - r * 0.78, width: tx + tl - cut - 2, height: 1.56 * r, rx: 2 }),
+        s('rect', { class: 'lv-hit', x: x0, y: cy - r, width: L, height: 2 * r }),
+        s('text', { x: x0 + L / 2, y: cy - r - 12, class: 'lv-t', 'text-anchor': 'middle' }, c.name),
+        // the figures under each stage; a stage too short for them drops them a row, with a leader
+        ...(() => {
+          const ly = cy + Dmax / 2 * k + 20 + (L < 190 && st.length > 1 && i % 2 === 0 ? 40 : 0), xm = x0 + L / 2;
+          return [ly > cy + r + 26 ? s('line', { class: 'lv-lead', x1: xm, x2: xm, y1: cy + r + 4, y2: ly - 13 }) : null,
+            s('text', { x: xm, y: ly, class: 'lv-t num', 'text-anchor': 'middle' }, `${fx((c.dry + c.propellant) / 1000, 2)} t, ⌀ ${fx(c.diameter, 2)} m`),
+            row ? s('text', { x: xm, y: ly + 16, class: 'lv-t sm num', 'text-anchor': 'middle' }, `Δv ${fx(row.dv, 0)} m/s, mass ratio ${fx(row.MR, 2)}`) : null];
+        })());
+      if (i > 0) svg.append(s('line', { class: 'lv-sep', x1: x0, x2: x0, y1: cy - r - 4, y2: cy + r + 4 }));
+    });
+    // a length ruler under it all
+    const rx0 = X(nose), rx1 = X(st[st.length - 1].x + st[st.length - 1].length), ry = cy + D / 2 * k + 108;
+    svg.append(s('path', { class: 'lv-ruler', d: `M${rx0},${ry - 5} V${ry + 5} M${rx0},${ry} H${rx1} M${rx1},${ry - 5} V${ry + 5}` }),
+      s('text', { x: (rx0 + rx1) / 2, y: ry + 18, class: 'lv-t num', 'text-anchor': 'middle' }, `${fx((st[st.length - 1].x + st[st.length - 1].length) - nose, 1)} m overall, ${fx(o.stack.liftoff / 1000, 2)} t at liftoff`));
+    // legend
+    svg.append(s('g', { class: 'lv-legend' },
+      s('rect', { x: W - 214, y: H - 34, width: 12, height: 8, rx: 2, class: 'lv-fuel' }), s('text', { x: W - 196, y: H - 26, class: 'lv-t xs' }, 'fuel'),
+      s('rect', { x: W - 158, y: H - 34, width: 12, height: 8, rx: 2, class: 'lv-ox' }), s('text', { x: W - 140, y: H - 26, class: 'lv-t xs' }, 'oxidiser'),
+      s('text', { x: W - 24, y: H - 26, class: 'lv-t xs', 'text-anchor': 'end' }, 'to scale')));
     return svg;
+  }
+  function ascentPane(o) {
+    const a = o.ascent, tr = a.track, ev = a.events.filter(e => !/ignition/.test(e.name)), kv = (k, v) => h('div', {}, h('span', {}, k), h('b', {}, v));
+    const path = chart({ w: 900, h: 300, x: [0, Math.max(...tr.map(p => p.x)) / 1000 * 1.04], y: [0, Math.max(...tr.map(p => p.h), (o.orbit?.altitude ?? 0) * 1000) / 1000 * 1.12], xLabel: 'Downrange (km)', yLabel: 'Altitude (km)', label: 'Ascent trajectory',
+      series: [{ pts: tr.map(p => [p.x / 1000, p.h / 1000]), cls: 's-accent' }], hlines: o.orbit ? [{ y: o.orbit.altitude, label: `target orbit ${fx(o.orbit.altitude, 0)} km`, cls: 's-target', color: 'var(--text-2)' }] : [],
+      points: ev.map(e => ({ x: e.x / 1000, y: e.h / 1000, color: 'var(--hl)' })) });
+    const vq = chart({ w: 900, h: 220, x: [0, Math.max(...tr.map(p => p.t))], y: [0, Math.max(...tr.map(p => p.v)) * 1.08], xLabel: 'Time (s)', yLabel: 'Speed (m/s)', label: 'Speed and dynamic pressure',
+      series: [{ pts: tr.map(p => [p.t, p.v]), cls: 's-accent' }, { pts: tr.map(p => [p.t, p.q / a.qmax * Math.max(...tr.map(x => x.v)) * 0.6]), cls: 's-hl' }],
+      legend: [{ label: 'Speed', cls: 's-accent' }, { label: `Dynamic pressure (scaled; Max-Q ${fx(a.qmax / 1000, 1)} kPa)`, cls: 's-hl' }],
+      marks: a.events.filter(e => /burnout/i.test(e.name)).map((e, k) => ({ x: e.t, label: e.name.replace(' · separation', ''), cls: 's-muted', row: k })) });
+    return [h('h3', {}, 'Ascent, a gravity turn'),
+      h('div', { class: 'note' }, `Vertical to 50 m/s, a ${fx(a.kickAngle, 2)}° pitch kick (solved so stage 1 burns out at ${fx(doc.mission.stage1Angle ?? 22, 1)}°), then a gravity turn with thrust along the velocity. Points mark the events.`),
+      h('div', { class: 'plot-card' }, h('h4', {}, 'Trajectory'), path), h('div', { class: 'plot-card' }, h('h4', {}, 'Speed and dynamic pressure'), vq),
+      h('div', { class: 'kv' }, ...a.events.map(e => kv(e.name, `T+${fx(e.t, 0)} s, ${fx(e.h / 1000, 1)} km, ${fx(e.v, 0)} m/s`)), kv('Max-Q', `${fx(a.qmax / 1000, 1)} kPa at ${fx(a.hq / 1000, 1)} km`), kv('Peak acceleration', `${fx(a.gmax, 2)} g`))];
   }
   function stageTable(o) {
     const sg = o.staging; if (!sg) return h('div');
@@ -155,34 +294,17 @@ export function renderLauncher(root, doc) {
       h('p', { class: 'note', style: { marginTop: '8px' } }, `Margin ${minus(fx(or.dvMargin, 0))} m/s → payload capacity ${fx(or.payloadCapacity, 0)} kg to ${fx(or.altitude, 0)} km at ${fx(or.inclination, 1)}° (losses held at this flight's values).`));
   }
 
-  // ---------- right and bottom ----------
-  function paintBudget() {
-    const o = out(), or = o.orbit;
-    budget.replaceChildren(h('div', { class: 'sec-row' }, h('span', { class: 'sec' }, 'Orbit'), h('span', { class: 'muted', style: { fontSize: '12px' } }, or ? `${fx(or.altitude, 0)} km · ${fx(or.inclination, 1)}°` : '')),
-      ...(or ? [['Ideal Δv', `${fx(or.dvIdeal, 0)} m/s`], ['Required Δv', `${fx(or.dvRequired, 0)} m/s`], ['Margin', `${minus(fx(or.dvMargin, 0))} m/s`], ['Payload capacity', `${fx(or.payloadCapacity, 0)} kg`]] : []).map(([k, v]) => h('div', { class: 'derived' }, h('span', {}, k), h('span', { class: 'mono' }, v))),
-      h('p', { class: 'note', style: { marginTop: '8px' } }, 'Δv required = orbital speed + gravity and drag losses from the flight − the Earth\'s eastward surface speed along the launch azimuth.'));
-  }
-  function paintStats() {
-    const o = out(), st = o.stack, a = o.ascent, or = o.orbit, rq = o.requirements;
-    const status = metric => rq?.list.find(x => x.metric === metric)?.status;
-    const col = x => (x === 'fail' ? 'var(--bad)' : x === 'marginal' ? 'var(--warn)' : null);
-    const card = (l, v, u, sub, metric) => h('div', { class: 'stat' }, h('span', { class: 'stat-l' }, l), h('span', { class: 'stat-v', style: { color: metric ? col(status(metric)) : null } }, v, u ? h('small', {}, u) : null), h('span', { class: 'stat-s' }, sub));
-    stats.replaceChildren(
-      card('Payload capacity', fx(or?.payloadCapacity, 0), 'kg', or ? `to ${fx(or.altitude, 0)} km · margin ${pct(or.payloadMargin / 100)}` : '—', 'orbit.payloadCapacity'),
-      card('Δv margin', or ? minus(fx(or.dvMargin, 0)) : '—', 'm/s', or ? `${fx(or.dvIdeal, 0)} available · ${fx(or.dvRequired, 0)} needed` : '—'),
-      card('Liftoff T/W', fx(st?.TW, 2), '', st ? `${fx(st.liftoff / 1000, 1)} t at liftoff` : '—', 'stack.TW'),
-      card('Max-Q', fx(a ? a.qmax / 1000 : NaN, 1), 'kPa', a ? `at ${fx(a.hq / 1000, 1)} km, T+${fx(a.tq, 0)} s` : '—', 'ascent.qmaxKPa'),
-      card('Losses', a ? fx(a.gravityLoss + a.dragLoss, 0) : '—', 'm/s', a ? `gravity ${fx(a.gravityLoss, 0)} · drag ${fx(a.dragLoss, 0)}` : '—'),
-      card('Requirements met', rq ? `${rq.met} / ${rq.total}` : '—', '', rq ? `${rq.marginal} marginal · ${rq.failing} failing` : '—'));
-    const label = { met: 'met', marginal: 'marginal', fail: 'failing' };
-    reqs.replaceChildren(h('div', { class: 'sec-row' }, h('span', { class: 'sec' }, 'Requirements'), h('a', { href: `#/v/${doc.id}/requirements`, style: { fontSize: '12px' } }, 'Edit requirements and see their history →')),
-      h('div', { class: 'mx-wrap' }, h('table', { class: 'rq' }, h('thead', {}, h('tr', {}, ['ID', 'Requirement', 'Target', 'Value', 'Margin', 'Status'].map(t => h('th', {}, t)))),
-        h('tbody', {}, (rq ? rq.list : []).map(r => h('tr', {}, h('td', { class: 'mono' }, r.id), h('td', { style: { color: 'var(--text)' } }, r.title), h('td', { class: 'num-c' }, `${r.op === '>=' ? '≥' : '≤'} ${fsig(r.target, 4)} ${r.unit || ''}`), h('td', { class: 'num-c' }, fsig(r.value, 4)), h('td', { class: 'num-c' }, pct(r.margin)), h('td', {}, h('span', { class: 'status ' + r.status }, label[r.status]))))))));
-  }
-  function paintOutputs() { paintTree(); paintCanvas(); paintBudget(); paintStats(); }
-  addEventListener('themechange', () => { if (canvas.isConnected) paintCanvas(); });
 
-  paintRev(); paintTree(); paintEditor(); paintMission(); paintCrumbs(); paintBudget(); paintStats();
-  graph.run(doc);
+  // ---------- analyses drawer ----------
+  function paintDrawer() {
+    drawer.hidden = !ui.drawer;
+    if (!ui.drawer) return;
+    drawer.replaceChildren(h('div', { class: 'ins-title' }, h('h2', {}, 'Analyses'), h('p', { class: 'ins-sub' }, 'Stack → staging, ascent → orbit. Every edit reruns what depends on it.')),
+      h('div', { class: 'ins-sec dr-graph' }, graphSvg(graph)),
+      h('div', { class: 'ins-sec' }, h('button', { type: 'button', class: 'ins-x', onclick: () => { ui.drawer = false; paintDrawer(); } }, 'Close')));
+  }
+
+  paintUndo(); paintChrome(); paintInspector(); paintCanvas();
+  run();
   window.__works = { doc, graph, edit };
 }

@@ -14,11 +14,14 @@ import { readMetric } from '../analyses/requirements.js';
 import { metricInfo } from '../analyses/trade.js';
 import { limiting, findLevers } from '../analyses/drivers.js';
 import { vehicleView } from './planform.js';
-import { mountView3d, defaultCamera } from './view3d.js';
+import { mountView3d, defaultCamera, PRESETS } from './view3d.js';
 import { createAirfoilLab } from './airfoilLab.js';
 import { graphSvg } from './graphView.js';
 import { chart } from './charts.js';
 import { frame, statusPill, takeWanted } from './shell.js';
+import { snapshots, saveSnapshot } from '../model/compare.js';
+import { seeds } from '../model/seeds.js';
+import { AIRFOILS, MOTORS, CELLS, MATERIALS, applyEntry } from '../model/libraries.js';
 
 const LEVELS = [
   { id: 'mission', label: 'Mission' }, { id: 'vehicle', label: 'Vehicle' }, { id: 'wing', label: 'Wing' },
@@ -53,7 +56,7 @@ export function renderWorkspace(root, doc) {
   const wanted = takeWanted(doc.id);
   const ui = {
     sel: wanted?.part && doc.components.some(c => c.id === wanted.part) ? wanted.part : (firstOf(doc, 'wing')?.id ?? doc.components[0]?.id),
-    level: 'vehicle', view: 'top', cam: defaultCamera(), layers: { clmap: true, load: true, mac: true, cg: true, items: false },
+    level: 'vehicle', view: 'top', cam: defaultCamera(), layers: { clmap: true, load: true, mac: true, cg: true, items: false, vortex: true, flow: true }, against: null, lib: null, libWhere: 'both',
     drawer: false, driverOpen: true, preview: null,
   };
   let saveTimer = 0, lastGood = null, view3d = null, lastFit = null, drag = null, lock = null;
@@ -74,8 +77,10 @@ export function renderWorkspace(root, doc) {
   const view = h('div', { class: 'ds-view' });
   const zoom = h('nav', { class: 'ds-chip ds-zoom', 'aria-label': 'Zoom level' });
   const views = h('nav', { class: 'ds-chip ds-views', 'aria-label': 'View' });
+  const v3dBar = h('div', { class: 'ds-v3d', hidden: true });
+  const cmpMenu = h('div', { class: 'ds-menu', role: 'menu', 'aria-label': 'Compare against', hidden: true });         // the 3D view's own camera and layers, under the views chip
   const driverEl = h('section', { class: 'ds-driver', 'aria-label': 'What limits the design', 'aria-live': 'polite' });
-  const canvas = h('div', { class: 'ds-canvas' }, view, zoom, views, driverEl);
+  const canvas = h('div', { class: 'ds-canvas' }, view, zoom, views, v3dBar, cmpMenu, driverEl);
   const insp = h('aside', { class: 'ds-insp', 'aria-label': 'Inspector' });
   const gauges = h('section', { class: 'ds-gauges', 'aria-label': 'Key numbers against their requirements' });
   const drawer = h('aside', { class: 'ds-drawer', 'aria-label': 'Analyses', hidden: true });
@@ -97,7 +102,8 @@ export function renderWorkspace(root, doc) {
     const c = doc.components.find(x => x.id === cid), p = c && COMPONENT_TYPES[c.type]?.params.find(q => q.key === key);
     return c ? `${c.name}: ${p ? lowerFirst(p.label) : key}` : path;
   }
-  function edit(path, value) {
+  // also: further [path, value] pairs that move with this one (the fin with the tailplane), in the same undo step
+  function edit(path, value, also = []) {
     const t = performance.now();
     if (!group || group.path !== path || t - group.t > 1500) {
       undo.push(clone(doc)); if (undo.length > 80) undo.shift(); redo.length = 0;
@@ -106,6 +112,7 @@ export function renderWorkspace(root, doc) {
     group.t = t;
     noteEdit(doc.id, describeEdit(doc, path, value));
     const changed = applyEdit(doc, path, value);
+    for (const [p2, v2] of also) changed.push(...applyEdit(doc, p2, v2));
     doc.updated = new Date().toISOString();
     graph.invalidate(changed);
     if (changed.length > 1) syncFields(changed, path);
@@ -292,13 +299,13 @@ export function renderWorkspace(root, doc) {
         inp.addEventListener('keydown', e => { if (e.key === 'Enter') inp.blur(); });
         return h('div', { class: 'ins-row' + (airfoil ? '' : ' wide'), 'data-path': path }, h('label', { class: 'ins-l static' }, airfoil ? 'NACA ' + lowerFirst(p.label) : p.label), h('span', { class: 'ins-v' }, airfoil ? h('span', { class: 'ins-pre' }, 'NACA') : null, inp));
       });
-      const lib = { wing: ['airfoils', 'Airfoils and construction'], battery: ['cells', 'Battery cells'], propulsor: ['motors', 'Motor classes'] }[comp.type];
+      const libs = libPickers(comp);
       sections.push(h('div', { class: 'ins-title' }, h('h2', {}, comp.name), h('p', { class: 'ins-sub' })),
-        h('div', { class: 'ins-sec' }, ...rows,
-          lib ? h('a', { class: 'ins-row ins-link', href: `#/library/${lib[0]}?v=${doc.id}` }, h('span', { class: 'ins-l static' }, 'Library'), h('span', { class: 'ins-v' }, lib[1], ' ›')) : null),
+        ...(libs.length ? [h('div', { class: 'ins-sec ins-libs' }, h('div', { class: 'ins-h' }, 'From the library'), ...libs)] : []),
+        h('div', { class: 'ins-sec' }, ...rows),
         h('div', { class: 'ins-sec ins-derived' }));
     }
-    sections.push(h('div', { class: 'ins-sec ins-changes' }));
+    sections.push(h('div', { class: 'ins-sec ins-against' }), h('div', { class: 'ins-sec ins-changes' }));
     const cond = h('details', { class: 'ins-sec ins-fold', open: true },
       h('summary', {}, glider ? 'Soaring condition' : 'Flight condition'),
       ...(glider ? SOARING : FLIGHT).map(f => numRow(f.label, f.unit, doc.mission[f.key] ?? 0, f, v => edit('mission.' + f.key, v), 'mission.' + f.key)),
@@ -306,6 +313,74 @@ export function renderWorkspace(root, doc) {
     const mass = h('details', { class: 'ins-sec ins-fold ins-mass' }, h('summary', {}, 'Mass and balance'), h('div', { class: 'ins-massbox' }));
     insp.replaceChildren(...sections, cond, mass);
     paintDerived(); paintChanges(); paintTrim(); paintMass();
+  }
+  // ---------- library pickers: typical parts, applied as ordinary edits (one undo step each)
+  function libPickers(comp) {
+    const L = {
+      wing: [['airfoil', 'Section'], ['material', 'Construction']],
+      htail: [], vtail: [],
+      battery: [['cell', 'Cells']],
+      propulsor: [['motor', 'Motor']],
+    }[comp.type] || [];
+    return L.map(([kind, label]) => libPicker(comp, kind, label));
+  }
+  function libCurrent(comp, kind) {
+    if (kind === 'airfoil') return comp.rootAirfoil === comp.tipAirfoil ? `NACA ${comp.rootAirfoil}` : `NACA ${comp.rootAirfoil} to ${comp.tipAirfoil}`;
+    if (kind === 'material') return MATERIALS.find(m => Math.abs(m.arealMass - comp.arealMass) < 1e-9)?.name || `Custom, ${fx(comp.arealMass, 1)} kg/m²`;
+    if (kind === 'cell') return CELLS.find(c => c.chemistry === comp.chemistry && Math.abs(c.specificEnergy - comp.specificEnergy) < 1e-9)?.name || `${comp.chemistry || 'Custom'}, ${fx(comp.specificEnergy, 0)} Wh/kg`;
+    if (kind === 'motor') return MOTORS.find(m => Math.abs(m.specificPower - comp.specificPower) < 1e-9 && Math.abs(m.motorEff - comp.motorEff) < 1e-9)?.name || `Custom, ${fx(comp.specificPower, 0)} W/kg`;
+    return '';
+  }
+  function libPicker(comp, kind, label) {
+    const open = ui.lib === kind, id = 'lib-' + kind;
+    const head = h('button', { type: 'button', class: 'ins-row ins-pick' + (open ? ' open' : ''), 'aria-expanded': open ? 'true' : 'false', 'aria-controls': id,
+      onclick: () => { ui.lib = open ? null : kind; paintInspector(); const cur = insp.querySelector(`#${id}`)?.querySelector('.lib-i.on, .lib-i'); cur?.focus({ preventScroll: true }); cur?.scrollIntoView({ block: 'nearest' }); } },
+      h('span', { class: 'ins-l static' }, label), h('span', { class: 'ins-v' }, h('span', { class: 'lib-cur' }, libCurrent(comp, kind)), h('i', { class: 'chev', 'aria-hidden': 'true' })));
+    if (!open) return head;
+    const apply = (entry, name) => {
+      try {
+        const eds = applyEntry(doc, kind, entry, ui.libWhere);
+        edit(eds[0][0], eds[0][1], eds.slice(1));
+        toast(`${label}: ${name}`);
+      } catch (e) { toast(e.message, true); }
+      paintInspector();
+    };
+    let items = [], top = null;
+    if (kind === 'airfoil') {
+      top = h('div', { class: 'lib-where', role: 'group', 'aria-label': 'Apply to' }, ...[['both', 'Whole wing'], ['root', 'Root'], ['tip', 'Tip']].map(([w, t]) =>
+        h('button', { type: 'button', class: ui.libWhere === w ? 'on' : '', 'aria-pressed': ui.libWhere === w ? 'true' : 'false', onclick: () => { ui.libWhere = w; paintInspector(); } }, t)));
+      items = AIRFOILS.map(a => {
+        const on = ui.libWhere === 'tip' ? comp.tipAirfoil === a.code : ui.libWhere === 'root' ? comp.rootAirfoil === a.code : comp.rootAirfoil === a.code && comp.tipAirfoil === a.code;
+        return libItem(on, `NACA ${a.code}`, a.use, a.note, () => apply(a, `NACA ${a.code}`), nacaIcon(a.code));
+      });
+    } else if (kind === 'material') items = MATERIALS.map(m => libItem(Math.abs(m.arealMass - comp.arealMass) < 1e-9, m.name, `${fx(m.arealMass, 1)} kg/m², ${m.scale}`, m.note, () => apply(m, m.name)));
+    else if (kind === 'cell') items = CELLS.map(c => libItem(c.chemistry === comp.chemistry && Math.abs(c.specificEnergy - comp.specificEnergy) < 1e-9, c.name, `${c.specificEnergy} Wh/kg, ${Math.round(c.usable * 100)}% usable`, c.note, () => apply(c, c.name)));
+    else if (kind === 'motor') items = MOTORS.map(m => libItem(Math.abs(m.specificPower - comp.specificPower) < 1e-9 && Math.abs(m.motorEff - comp.motorEff) < 1e-9, m.name, `${m.specificPower} W/kg, ${Math.round(m.motorEff * 100)}% efficient, ${m.range}`, m.note, () => apply(m, m.name)));
+    const list = h('div', { class: 'lib-list', id, role: 'listbox', 'aria-label': label }, top, ...items,
+      h('a', { class: 'lib-more', href: `#/library/${{ airfoil: 'airfoils', material: 'airfoils', cell: 'cells', motor: 'motors' }[kind]}?v=${doc.id}` }, 'Open the full library'));
+    list.addEventListener('keydown', e => {
+      if (e.key === 'Escape') { ui.lib = null; paintInspector(); insp.querySelector('.ins-pick')?.focus(); return; }
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      const all = [...list.querySelectorAll('.lib-i')], i = all.indexOf(document.activeElement);
+      all[Math.max(0, Math.min(all.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus(); e.preventDefault();
+    });
+    return h('div', { class: 'lib-open' }, head, list);
+  }
+  function libItem(on, name, fig, note, act, art = null) {
+    return h('button', { type: 'button', role: 'option', class: 'lib-i' + (on ? ' on' : ''), 'aria-selected': on ? 'true' : 'false', title: note, onclick: act },
+      art, h('span', { class: 'lib-t' }, h('b', {}, name), h('span', {}, fig)));
+  }
+  // a NACA 4-digit section, drawn small
+  function nacaIcon(code) {
+    const m = +code[0] / 100, p = +code[1] / 10 || 0.4, tt = +code.slice(2) / 100, W = 44, H = 16, up = [], lo = [];
+    for (let i = 0; i <= 24; i++) {
+      const x = (1 - Math.cos(Math.PI * i / 24)) / 2;
+      const yt = 5 * tt * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1015 * x ** 4);
+      const yc = m ? (x < p ? m / (p * p) * (2 * p * x - x * x) : m / ((1 - p) ** 2) * (1 - 2 * p + 2 * p * x - x * x)) : 0;
+      up.push([2 + x * (W - 4), H * 0.62 - 1.6 * (yc + yt) * (W - 4)]); lo.push([2 + x * (W - 4), H * 0.62 - 1.6 * (yc - yt) * (W - 4)]);   // drawn 1.6× thicker to read at this size
+    }
+    const d = 'M' + [...up, ...lo.reverse()].map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join('L') + 'Z';
+    return s('svg', { class: 'lib-af', viewBox: `0 0 ${W} ${H}`, width: W, height: H, 'aria-hidden': 'true' }, s('path', { d }));
   }
   function focusPath(path) {
     const part = path.split('.')[0];
@@ -339,7 +414,33 @@ export function renderWorkspace(root, doc) {
     box.hidden = !rows.length;
     box.replaceChildren(...rows.map(([k, v]) => h('div', { class: 'ins-row calc' }, h('span', { class: 'ins-l static' }, k), h('span', { class: 'ins-v' }, h('span', { class: 'num' }, v)))));
   }
+  function paintAgainst() {
+    const box = insp.querySelector('.ins-against'); if (!box) return;
+    if (!ui.against || !lastGood) { box.hidden = true; return; }
+    box.hidden = false;
+    const rows = deltaRows(ui.against.m, lastGood.m), notes = [];
+    for (const [id, st] of Object.entries(lastGood.st)) {
+      const was = ui.against.st[id]; if (!was || was === st || (st !== 'fail' && was !== 'fail')) continue;
+      const r = doc.requirements.find(q => q.id === id), name = shortTitle(r?.title || id);
+      notes.push(h('div', { class: 'ins-note ' + (st === 'fail' ? 'bad' : 'good') }, h('b', {}, st === 'fail' ? `${name} fails ${id} here, not there.` : `${name} meets ${id} here, not there.`)));
+    }
+    box.replaceChildren(h('div', { class: 'ins-h' }, 'Against', h('span', { title: ui.against.name }, ui.against.name)), ...rows, ...notes,
+      h('button', { type: 'button', class: 'ins-x', onclick: () => setAgainst(null) }, 'Stop comparing'));
+  }
+  function deltaRows(from, to) {
+    const rows = [];
+    for (const k of deltaMetrics()) {
+      const a = from[k], b = to[k], info = metricInfo(doc, k), d = b - a;
+      if (!isFinite(a) || !isFinite(b)) continue;
+      const tiny = Math.abs(d) < Math.max(Math.abs(b) * 1e-4, 10 ** -(info.d + 1));
+      const cls = tiny ? 'flat' : info.better === 0 ? 'flat' : (d > 0) === (info.better > 0) ? 'up' : 'down';
+      rows.push(h('div', { class: 'ins-delta' }, h('span', { class: 'l' }, info.label.replace(/ \(best\)$/, '').replace(', 1 g', '')), h('span', { class: 'now num' }, fmtV(b, info.unit)),
+        h('span', { class: 'by num ' + cls }, tiny ? '±0' : (d > 0 ? '+' : minus('-')) + fmtV(Math.abs(d)))));
+    }
+    return rows;
+  }
   function paintChanges() {
+    paintAgainst();
     const box = insp.querySelector('.ins-changes'); if (!box) return;
     if (!last || !last.before || !lastGood || !graph.isCurrent()) { box.hidden = true; return; }
     box.hidden = false;
@@ -410,12 +511,77 @@ export function renderWorkspace(root, doc) {
       onclick: () => { ui.level = l.id; paintChrome(); paintCanvas(); paintDriver(); } }, glider && l.id === 'mission' ? 'Cross-country' : l.label)));
     views.hidden = ui.level !== 'vehicle';
     views.replaceChildren(...[['top', 'Above'], ['3d', '3D']].map(([id, t]) => h('button', { type: 'button', class: ui.view === id ? 'on' : '', 'aria-pressed': ui.view === id ? 'true' : 'false',
-      onclick: () => { ui.view = id; paintChrome(); paintCanvas(); } }, t)));
+      onclick: () => { ui.view = id; paintChrome(); paintCanvas(); } }, t)),
+      h('span', { class: 'sep', 'aria-hidden': 'true' }),
+      h('button', { type: 'button', class: 'cmp' + (ui.against ? ' on' : ''), 'aria-haspopup': 'menu', 'aria-expanded': cmpMenu.hidden ? 'false' : 'true',
+        title: ui.against ? `The dashed outline is ${ui.against.name}` : 'Draw another version of this design, dashed, under this one',
+        'aria-label': ui.against ? `Comparing with ${ui.against.name}` : 'Compare with another version',
+        onclick: e => { e.stopPropagation(); cmpMenu.hidden ? openCompare() : closeCompare(); } },
+        h('i', { class: 'dash', 'aria-hidden': 'true' }), h('span', { class: 'cmp-n' }, ui.against ? 'vs ' + ui.against.name : 'Compare')));
+    paintV3d();
+  }
+  const V3D_LAYERS = [['vortex', 'Vortices', 'The wing as horseshoe vortices, and the wake rolling up into the tip vortices'],
+    ['flow', 'Air', 'Streamlines bent by the upwash and downwash, and the propeller\'s slipstream'], ['load', 'Span load', 'Lift per unit span, c·cℓ, along the wing']];
+  function paintV3d() {
+    v3dBar.hidden = ui.level !== 'vehicle' || ui.view !== '3d';
+    if (v3dBar.hidden) return;
+    const presets = h('nav', { class: 'ds-chip', 'aria-label': 'Camera' }, ...Object.entries(PRESETS).map(([id, p]) => h('button', { type: 'button', class: ui.cam.preset === id ? 'on' : '', 'aria-pressed': ui.cam.preset === id ? 'true' : 'false',
+      onclick: () => view3d?.setPreset(id) }, p.label)));
+    const lay = h('nav', { class: 'ds-chip', 'aria-label': 'Show' }, ...V3D_LAYERS.map(([k, t, tip]) => h('button', { type: 'button', class: 'lay' + (ui.layers[k] ? ' on' : ''), title: tip, 'aria-pressed': ui.layers[k] ? 'true' : 'false',
+      onclick: () => { ui.layers[k] = !ui.layers[k]; paintV3d(); paintCanvas(); } }, h('i', { class: 'sw ' + k }), t)));
+    v3dBar.replaceChildren(presets, lay);
   }
   function ghostDoc() {
     if (ui.preview) { const g = clone(doc); try { applyEdit(g, ui.preview.path, ui.preview.to); return g; } catch { return null; } }
-    return last?.ghost || null;
+    return ui.against?.doc || last?.ghost || null;
   }
+
+  // ---------- compare: another version of the design, dashed under this one, with what differs in the inspector
+  function compareTargets() {
+    const seed = seeds().find(v => v.id === doc.id);
+    return [...(seed ? [{ id: 'seed', name: 'the seed design', label: 'The seed design', note: 'as Works ships it', doc: seed }] : []),
+      ...snapshots(doc.id).map(sn => ({ id: sn.id, name: sn.name, label: sn.name, note: new Date(sn.t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }), doc: sn.doc }))];
+  }
+  function setAgainst(tg) {
+    if (!tg) ui.against = null;
+    else {
+      try {
+        const g2 = new CouplingGraph(analysisNodes(tg.doc)); g2.runSync(tg.doc);
+        const o = {}; for (const id of g2.order) o[id] = g2.outputs(id);
+        ui.against = { id: tg.id, name: tg.name, doc: tg.doc, ...snapshot(o) };
+      } catch (e) { toast(`Cannot compare against ${tg.name}: ${e.message}`, true); ui.against = null; }
+    }
+    if (ui.against && ui.view !== 'top') ui.view = 'top';       // the dashed outline is drawn from above
+    closeCompare(); paintChrome(); paintCanvas(); paintChanges();
+  }
+  function openCompare() {
+    const list = compareTargets();
+    const item = (label, note, on, act, cls = '') => h('button', { type: 'button', role: 'menuitemradio', class: 'mi ' + cls, 'aria-checked': on ? 'true' : 'false', onclick: act },
+      h('span', { class: 'mi-l' }, label), note ? h('span', { class: 'mi-n' }, note) : null);
+    cmpMenu.replaceChildren(
+      h('p', { class: 'mi-h' }, 'Draw dashed under this design'),
+      ...(list.length ? list.slice(0, 12).map(tg => item(tg.label, tg.note, ui.against?.id === tg.id, () => setAgainst(tg)))
+        : [h('p', { class: 'mi-empty' }, 'No snapshots yet.')]),
+      h('hr'),
+      h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => {
+        const name = prompt('Name this snapshot:', `rev ${doc.revision}`); if (name === null) return;
+        const sn = saveSnapshot(doc, name); toast(`Saved ${sn.name}`); openCompare();
+      } }, h('span', { class: 'mi-l' }, 'Save this design as a snapshot')),
+      h('a', { role: 'menuitem', class: 'mi', href: `#/v/${doc.id}/compare` }, h('span', { class: 'mi-l' }, 'Open the full comparison')),
+      ...(ui.against ? [h('button', { type: 'button', role: 'menuitem', class: 'mi', onclick: () => setAgainst(null) }, h('span', { class: 'mi-l' }, 'Stop comparing'))] : []));
+    cmpMenu.hidden = false;
+    views.querySelector('.cmp')?.setAttribute('aria-expanded', 'true');
+    cmpMenu.querySelector('.mi')?.focus();
+  }
+  function closeCompare() { if (cmpMenu.hidden) return; cmpMenu.hidden = true; views.querySelector('.cmp')?.setAttribute('aria-expanded', 'false'); }
+  document.addEventListener('pointerdown', e => { if (canvas.isConnected && !cmpMenu.hidden && !cmpMenu.contains(e.target) && !e.target.closest?.('.cmp')) closeCompare(); });
+  cmpMenu.addEventListener('keydown', e => {
+    if (e.key === 'Escape') { closeCompare(); views.querySelector('.cmp')?.focus(); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      const items = [...cmpMenu.querySelectorAll('.mi')], i = items.indexOf(document.activeElement);
+      items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus(); e.preventDefault();
+    }
+  });
   let lastSize = '';
   function paintCanvas() {
     const out = outputs();
@@ -433,9 +599,8 @@ export function renderWorkspace(root, doc) {
     const bottom = showDriver && (!ui.driverOpen || !wide) ? Math.min(H * 0.4, driverEl.offsetHeight + 8) : 0;
     try {
       if (ui.view === '3d') {
-        if (view3d) { view3d.update?.(doc, out); }
         view.replaceChildren(); view.classList.add('v3d-wrap');
-        view3d = mountView3d(view, doc, out, ui.layers, ui.cam, { reserveRight: 0 });
+        view3d = mountView3d(view, doc, out, ui.layers, ui.cam, { chrome: false, onPreset: paintV3d });
         lastFit = null;
       } else {
         view3d = null; view.classList.remove('v3d-wrap');
@@ -459,31 +624,45 @@ export function renderWorkspace(root, doc) {
     requestAnimationFrame(paintCanvas);
   }).observe(view);
 
-  // drag the wing tips (span) and the wing root (its position along the fuselage)
+  // drag the wing tips (span), the wing root (its position along the fuselage) and the tail (its arm). Each handle
+  // maps to one value; the tail drags the fin with the tailplane.
+  function handleSpec(kind) {
+    const w = firstOf(doc, 'wing'), ht = firstOf(doc, 'htail'), vt = firstOf(doc, 'vtail');
+    if (kind === 'span' && w) return { path: w.id + '.span', p: COMPONENT_TYPES.wing.params.find(q => q.key === 'span'), snap: 0.01, key: 0.05 };
+    if (kind === 'wingx' && w) return { path: w.id + '.x', p: COMPONENT_TYPES.wing.params.find(q => q.key === 'x'), snap: 0.005, key: 0.01 };
+    if (kind === 'tailx' && ht) return { path: ht.id + '.x', p: COMPONENT_TYPES.htail.params.find(q => q.key === 'x'), snap: 0.005, key: 0.02,
+      also: v => (vt ? [[vt.id + '.x', snapTo(vt.x + (v - ht.x), 0.005)]] : []) };
+    return null;
+  }
+  function moveHandle(spec, v) {
+    v = snapTo(Math.min(spec.p.max, Math.max(spec.p.min, v)), spec.snap);
+    if (getPath(doc, spec.path) === v) return;
+    edit(spec.path, v, spec.also ? spec.also(v) : []);
+    insp.querySelector(`[data-path="${spec.path}"]`)?._set?.(v);
+  }
   view.addEventListener('pointerdown', e => {
-    const hd = e.target.closest?.('[data-handle]'); const w = firstOf(doc, 'wing');
-    if (!hd || !lastFit || !w) return;
+    const hd = e.target.closest?.('[data-handle]'), spec = hd && handleSpec(hd.dataset.handle);
+    if (!spec || !lastFit) return;
     e.preventDefault(); view.setPointerCapture(e.pointerId);
-    const kind = hd.dataset.handle, P = COMPONENT_TYPES.wing.params.find(p => p.key === (kind === 'span' ? 'span' : 'x'));
-    drag = { kind, side: +hd.dataset.side || 1, x0: e.clientX, y0: e.clientY, v0: kind === 'span' ? w.span : w.x, p: P, frame: 0 };
+    drag = { kind: hd.dataset.handle, side: +hd.dataset.side || 1, x0: e.clientX, y0: e.clientY, v0: getPath(doc, spec.path), spec, frame: 0 };
     lock = { ...lastFit }; view.classList.add('dragging');
   });
   view.addEventListener('pointermove', e => {
     if (!drag) return;
-    const k = lock.k, P = drag.p;
-    let v = drag.kind === 'span' ? drag.v0 + 2 * drag.side * (e.clientX - drag.x0) / k : drag.v0 + (e.clientY - drag.y0) / k;
-    v = snapTo(Math.min(P.max, Math.max(P.min, v)), drag.kind === 'span' ? 0.01 : 0.005);
-    cancelAnimationFrame(drag.frame);
-    drag.frame = requestAnimationFrame(() => { const path = `${firstOf(doc, 'wing').id}.${drag ? (drag.kind === 'span' ? 'span' : 'x') : 'span'}`; if (getPath(doc, path) !== v) { edit(path, v); insp.querySelector(`[data-path="${path}"]`)?._set?.(v); } });
+    const k = lock.k, d = drag;
+    const v = d.kind === 'span' ? d.v0 + 2 * d.side * (e.clientX - d.x0) / k : d.v0 + (e.clientY - d.y0) / k;
+    cancelAnimationFrame(d.frame);
+    d.frame = requestAnimationFrame(() => moveHandle(d.spec, v));
   });
   const endDrag = () => { if (!drag) return; drag = null; lock = null; view.classList.remove('dragging'); paintCanvas(); };
   view.addEventListener('pointerup', endDrag); view.addEventListener('pointercancel', endDrag);
   view.addEventListener('keydown', e => {
-    const hd = e.target.closest?.('[data-handle]'), w = firstOf(doc, 'wing'); if (!hd || !w) return;
+    const hd = e.target.closest?.('[data-handle]'), spec = hd && handleSpec(hd.dataset.handle); if (!spec) return;
     const d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[e.key]; if (!d) return;
     e.preventDefault();
-    if (hd.dataset.handle === 'span') edit(w.id + '.span', snapTo(w.span + d * (+hd.dataset.side || 1) * 0.05, 0.01));
-    else edit(w.id + '.x', snapTo(w.x + d * 0.01, 0.005));
+    const side = hd.dataset.handle === 'span' ? (+hd.dataset.side || 1) : 1;
+    moveHandle(spec, getPath(doc, spec.path) + d * side * spec.key);
+    requestAnimationFrame(() => view.querySelector(`[data-handle="${hd.dataset.handle}"]${hd.dataset.side ? `[data-side="${hd.dataset.side}"]` : ''}`)?.focus());
   });
 
   // ---------- analyses drawer: the coupling graph and each analysis's fidelity ----------

@@ -48,8 +48,9 @@ function loadSettings(doc) {
 }
 const saveSettings = (doc, st) => { try { localStorage.setItem(KEY + doc.id, JSON.stringify(st)); } catch { } };
 
-export function renderTrade(root, doc) {
+export function renderTrade(root, doc, { mode = null } = {}) {
   const st = loadSettings(doc);
+  if (mode && MODES.some(m => m.id === mode)) st.mode = mode;     // Explore's tabs choose the study
   let res = null, sel = null, job = null, timer = 0;
 
   const setup = h('div', { class: 'pnl pnl-pad tr-setup' });
@@ -123,8 +124,8 @@ export function renderTrade(root, doc) {
       : st.mode === 'map' ? [axisFields('Across (x)', st.map.x, LIMITS.map, st.map.y.path), axisFields('Up (y)', st.map.y, LIMITS.map, st.map.x.path), metricSelect('Colour by', st.map.metric, m => { st.map.metric = m; paintResults(); saveSettings(doc, st); })]
       : [metricSelect('Metric', st.sens.metric, m => { st.sens.metric = m; changed({ now: true }); }), numField('Step', '%', st.sens.frac, 1, 50, 1, v => { st.sens.frac = v; changed(); }), sensVars(vars)];
     setup.replaceChildren(...[
-      h('div', { class: 'sec-row' }, h('span', { class: 'sec' }, 'Trade study'), h('span', { class: 'muted', style: { fontSize: '12px' } }, doc.name)),
-      seg, h('p', { class: 'note', style: { margin: '10px 0 14px' } }, intro), ...body,
+      h('div', { class: 'sec-row' }, h('span', { class: 'sec' }, MODES.find(m => m.id === st.mode).label), h('span', { class: 'muted', style: { fontSize: '12px' } }, doc.name)),
+      mode ? null : seg, h('p', { class: 'note', style: { margin: '10px 0 14px' } }, intro), ...body,
       h('div', { class: 'sec', style: { margin: '16px 0 8px' } }, 'Fidelity'),
       selectField('Aero', AERO_LEVELS.map(l => [l.id, l.label]), st.fid.aero, v => { st.fid.aero = v; changed({ now: true }); }),
       selectField('Sections', SECTION_LEVELS.map(l => [l.id, l.label]), st.fid.sections, v => { st.fid.sections = v; changed({ now: true }); }),

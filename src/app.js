@@ -5,7 +5,7 @@
 //   #/v/<id>/mission         Mission: the segment profile (fixed-wing, eVTOL) or cross-country (sailplane)
 //   #/v/<id>/orbit           Mission for a launcher: payload to orbit
 //   #/v/<id>/explore         Explore › Sizing chart (fixed-wing, eVTOL)
-//   #/v/<id>/trade           Explore › Trade study
+//   #/v/<id>/trade, /map, /sensitivity   Explore › Sweep, Map, Sensitivity
 //   #/v/<id>/optimize        Explore › Optimise
 //   #/v/<id>/fly             Fly: flight dynamics and controls
 //   #/v/<id>/report          Report, printable
@@ -75,7 +75,9 @@ function route() {
     case '/explore':
       if (hasSizing(doc)) { title('Sizing chart'); return renderSizing(root, doc); }
       return location.replace(`#/v/${doc.id}/trade`);
-    case '/trade': title('Trade study'); return shellPage(root, doc, { mode: 'explore', explore: 'trade', render: el => renderTrade(el, doc) });
+    case '/trade': title('Sweep'); return shellPage(root, doc, { mode: 'explore', explore: 'trade', render: el => renderTrade(el, doc, { mode: 'sweep' }) });
+    case '/map': title('Map'); return shellPage(root, doc, { mode: 'explore', explore: 'map', render: el => renderTrade(el, doc, { mode: 'map' }) });
+    case '/sensitivity': title('Sensitivity'); return shellPage(root, doc, { mode: 'explore', explore: 'sens', render: el => renderTrade(el, doc, { mode: 'sens' }) });
     case '/optimize': title('Optimise'); return shellPage(root, doc, { mode: 'explore', explore: 'optimize', render: el => renderOptimize(el, doc) });
     case '/fly':
       if (flies(doc)) { title('Fly'); return shellPage(root, doc, { mode: 'fly', page: 'fly', render: el => renderPilot(el, { vehicle: doc.id }) }); }
@@ -86,7 +88,7 @@ function route() {
   }
   if (sub) return location.replace('#/v/' + doc.id);
   title('');
-  if (launcher) return shellPage(root, doc, { mode: 'design', page: 'launcher', render: el => renderLauncher(el, doc) });
+  if (launcher) return renderLauncher(root, doc);
   renderWorkspace(root, doc);
 }
 

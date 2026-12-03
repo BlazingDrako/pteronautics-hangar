@@ -1,5 +1,5 @@
-// Design drivers (what limits the design and what would fix it), the sizing chart's boundaries, and the modes each
-// class of vehicle offers in the shell.
+// Design drivers (what limits the design and what would fix it), the sizing chart's boundaries, the modes each
+// class of vehicle offers in the shell, and the vortex system drawn in 3D.
 import { CouplingGraph } from '../../src/engine/graph.js';
 import { analysisNodes } from '../../src/analyses/classes.js';
 import { limiting, shortfall, findLevers } from '../../src/analyses/drivers.js';
@@ -8,7 +8,8 @@ import { kestrel, concepts } from '../../src/model/seeds.js';
 import { clone } from '../../src/model/vehicle.js';
 import { G0 } from '../../src/adapters/aircraft.js';
 import { sizingModel } from '../../src/ui/pages.js';
-import { modesFor } from '../../src/ui/shell.js';
+import { modesFor, exploreTabs } from '../../src/ui/shell.js';
+import { buildMesh, airModel } from '../../src/ui/view3d.js';
 
 const solve = d => { const g = new CouplingGraph(analysisNodes(d)); g.runSync(d); const o = {}; for (const id of g.order) o[id] = g.outputs(id); return o; };
 
@@ -59,4 +60,22 @@ export async function driversTests(log) {
   ok('shell: a sailplane flies cross-country', modes('tern') === 'Design · Cross-country · Explore · Fly · Report', modes('tern'));
   ok('shell: a launcher\'s mission is its orbit, and it does not fly', modes('vireo-2') === 'Design · Orbit · Explore · Report', modes('vireo-2'));
   ok('shell: a launcher explores with the trade study (no sizing chart)', modesFor(all.find(v => v.id === 'vireo-2')).find(m => m.id === 'explore').href.endsWith('/trade'));
+  ok('shell: Explore holds the sizing chart, the three trade studies and the optimiser', exploreTabs(kestrel()).map(t => t.label).join(' · ') === 'Sizing chart · Sweep · Map · Sensitivity · Optimise', exploreTabs(kestrel()).map(t => t.label).join(' · '));
+
+  // ---------- the air in 3D: horseshoe vortices, downwash, tip vortices ----------
+  const mesh = buildMesh(k, o), air = airModel(k, o, mesh, o.aero.spanLoad(o.stability.CLtrim));
+  const hs = air.horseshoes;
+  ok('3D air: six horseshoe vortices on each half of the wing', hs.length === 12 && hs.filter(x => x.side > 0).length === 6);
+  ok('3D air: each horseshoe runs wake → trailing edge → quarter chord and back', hs.every(({ pts: p }) => p[0][0] > p[1][0] && p[1][0] > p[2][0] && p[4][0] > p[3][0] && p[5][0] > p[4][0] && Math.abs(p[0][0] - p[5][0]) < 1e-9));
+  const A = mesh.anchors, root = hs.find(x => x.side > 0 && Math.abs(x.pts[2][1]) < 1e-9), tip = hs.find(x => x.side > 0 && Math.abs(x.pts[3][1] - A.wingLE(1)[1]) < 1e-9);
+  ok('3D air: the bound vortex lies on the quarter-chord line, root to tip', root && tip && Math.abs(root.pts[2][0] - (A.wingLE(0)[0] + 0.25 * A.chord(0))) < 1e-9 && Math.abs(tip.pts[3][0] - (A.wingLE(1)[0] + 0.25 * A.chord(1))) < 1e-9
+    && Math.abs(root.pts[1][0] - (A.wingLE(0)[0] + A.chord(0))) < 1e-9);
+  const inb = hs.filter(x => x.side > 0).sort((a, b) => a.pts[2][1] - b.pts[2][1]);
+  ok('3D air: circulation is strongest at the root and falls toward the tip', inb[0].gamma >= inb[inb.length - 1].gamma && Math.max(...hs.map(x => x.gamma)) <= 1 + 1e-9 && hs.every(x => x.gamma > 0), inb.map(x => x.gamma.toFixed(2)).join(' '));
+  const eps = 2 * o.stability.CLtrim / (Math.PI * o.geometry.AR * (o.aero.e || 0.8));
+  ok('3D air: the wake drifts down at half the far-field downwash angle ε = 2CL/πAe', hs.every(({ pts: p }) => Math.abs((p[1][2] - p[0][2]) / (p[0][0] - p[1][0]) - eps / 2) < 1e-9), `ε ${eps.toFixed(4)}`);
+  ok('3D air: two tip vortices turning opposite ways', air.tips.length === 2 && air.tips[0].sense === -air.tips[1].sense && air.tips[0].y * air.tips[1].y < 0);
+  const mid = air.lines.find(l => Math.abs(l[0][1]) < 1e-9);
+  ok('3D air: a streamline inside the span leaves lower than it came (downwash)', mid && mid[mid.length - 1][2] < mid[0][2]);
 }
+
