@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kestrel · Pteronautics Works (mockup)</title>
+<style>
+@font-face { font-family: "Space Grotesk"; font-weight: 300 700; src: url(../assets/fonts/SpaceGrotesk.woff2) format("woff2-variations"); }
+@font-face { font-family: "JetBrains Mono"; font-weight: 100 800; src: url(../assets/fonts/JetBrainsMono.woff2) format("woff2-variations"); }
+:root {
+  --stage: #080b10;      /* the drafting table */
+  --panel: #0c1016;      /* sidebar, inspector */
+  --raise: #121821;      /* floating surfaces */
+  --line: #18202b; --line-2: #243040;
+  --ink: #e8edf4; --ink-2: #aab4c3; --ink-3: #6b7787;
+  --blue: #3aa0d8; --blue-soft: rgba(58,160,216,.13);
+  --lift: #f2b45a;       /* high local lift, near stall */
+  --pass: #4cc38a; --near: #e9b13c; --fail: #ff6b5e;
+  --font: "Space Grotesk", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body { background: var(--stage); color: var(--ink); font: 13px/1.45 var(--font); -webkit-font-smoothing: antialiased; overflow: hidden; }
+a { color: inherit; text-decoration: none; }
+.num { font-family: var(--mono); font-feature-settings: "tnum"; letter-spacing: -.01em; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
+
+.app { display: grid; height: 100vh; grid-template-columns: 236px minmax(0,1fr) 316px; grid-template-rows: 52px minmax(0,1fr) 104px; }
+
+/* ---------- sidebar ---------- */
+.side { grid-column: 1; grid-row: 1 / -1; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+.brand { height: 52px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 18px; }
+.brand span { font-weight: 600; font-size: 14px; letter-spacing: -.01em; }
+.brand span i { font-style: normal; font-weight: 400; color: var(--ink-3); margin-left: 5px; }
+.craft { margin: 6px 12px 10px; padding: 12px; border-radius: 12px; background: linear-gradient(180deg, #131a24, #0f141c); border: 1px solid var(--line-2); flex: none; }
+.craft svg { display: block; width: 100%; height: 54px; }
+.craft .nm { margin-top: 8px; display: flex; align-items: baseline; gap: 8px; }
+.craft .nm b { font-size: 15px; font-weight: 600; }
+.craft .nm em { font-style: normal; color: var(--ink-3); font-size: 12px; margin-left: auto; }
+.craft .role { color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.scroll { flex: 1; overflow: auto; padding-bottom: 12px; }
+.head { padding: 16px 20px 6px; display: flex; align-items: baseline; color: var(--ink-3); font-size: 12px; font-weight: 500; }
+.head .num { margin-left: auto; font-size: 11px; }
+.row { display: flex; align-items: baseline; gap: 10px; margin: 0 10px; padding: 6px 10px; border-radius: 8px; color: var(--ink-2); min-width: 0; }
+.row:hover { background: rgba(255,255,255,.025); color: var(--ink); }
+.row .l { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .v { font-family: var(--mono); font-size: 11.5px; color: var(--ink-3); flex: none; }
+.row.on { background: var(--blue-soft); color: var(--ink); }
+.row.on .v { color: var(--blue); }
+.row .flag { width: 6px; height: 6px; border-radius: 50%; flex: none; align-self: center; }
+.foot { padding: 12px 20px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--ink-3); }
+
+/* ---------- top bar with modes ---------- */
+.top { grid-column: 2 / 4; grid-row: 1; display: flex; align-items: center; gap: 4px; padding: 0 14px 0 8px; border-bottom: 1px solid var(--line); min-width: 0; }
+.mode { height: 52px; display: flex; align-items: center; padding: 0 13px; color: var(--ink-3); font-weight: 500; position: relative; white-space: nowrap; }
+.mode:hover { color: var(--ink-2); }
+.mode.on { color: var(--ink); }
+.mode.on::after { content: ""; position: absolute; left: 13px; right: 13px; bottom: -1px; height: 2px; background: var(--blue); border-radius: 2px; }
+.spacer { flex: 1; }
+.find { width: 260px; height: 32px; border-radius: 9px; border: 1px solid var(--line-2); background: #0a0e14; display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--ink-3); white-space: nowrap; overflow: hidden; }
+.find kbd { margin-left: auto; font: 10.5px var(--mono); color: var(--ink-3); border: 1px solid var(--line-2); border-radius: 5px; padding: 1px 5px; }
+.live { display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; margin-left: 8px; color: var(--ink-2); white-space: nowrap; border-radius: 9px; }
+.live:hover { background: rgba(255,255,255,.03); }
+.live i { width: 7px; height: 7px; border-radius: 50%; background: var(--pass); box-shadow: 0 0 0 3px rgba(76,195,138,.15); }
+
+/* ---------- canvas ---------- */
+.canvas { grid-column: 2; grid-row: 2; position: relative; min-width: 0; min-height: 0; overflow: hidden;
+  background: radial-gradient(ellipse 70% 60% at 52% 46%, rgba(58,160,216,.07), transparent 70%), var(--stage); }
+.canvas::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image:
+    linear-gradient(rgba(120,150,190,.06) 1px, transparent 1px), linear-gradient(90deg, rgba(120,150,190,.06) 1px, transparent 1px),
+    linear-gradient(rgba(120,150,190,.035) 1px, transparent 1px), linear-gradient(90deg, rgba(120,150,190,.035) 1px, transparent 1px);
+  background-size: 160px 160px, 160px 160px, 32px 32px, 32px 32px;
+  -webkit-mask-image: radial-gradient(ellipse 75% 70% at 52% 48%, #000 30%, transparent 85%);
+  mask-image: radial-gradient(ellipse 75% 70% at 52% 48%, #000 30%, transparent 85%); }
+.canvas > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.flow path { fill: none; stroke: #7fb8dc; stroke-width: 1; stroke-linecap: round; stroke-dasharray: 2 26; opacity: .42; animation: stream 2.4s linear infinite; }
+.flow .vx { stroke: #a8d6f0; stroke-dasharray: 3 9; animation-duration: 1.6s; }
+@keyframes stream { to { stroke-dashoffset: -56; } }
+@media (prefers-reduced-motion: reduce) { .flow path { animation: none; } }
+
+.chip { position: absolute; z-index: 2; display: flex; gap: 2px; padding: 3px; border-radius: 10px; background: rgba(12,16,22,.8); border: 1px solid var(--line-2); backdrop-filter: blur(10px); }
+.chip span { padding: 5px 11px; border-radius: 7px; color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.chip span:hover { color: var(--ink-2); }
+.chip span.on { background: var(--raise); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-2); }
+.zoom { top: 18px; left: 50%; transform: translateX(-50%); }
+.views { top: 18px; right: 18px; }
+
+/* the driver */
+.driver { position: absolute; z-index: 3; left: 18px; bottom: 18px; width: 340px; padding: 16px 16px 10px; border-radius: 14px;
+  background: linear-gradient(180deg, rgba(20,26,35,.94), rgba(14,19,26,.94)); border: 1px solid var(--line-2);
+  box-shadow: 0 20px 50px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.03); backdrop-filter: blur(14px); }
+.driver h3 { font-size: 17px; font-weight: 600; letter-spacing: -.015em; }
+.driver h3 b { color: var(--fail); font-weight: 600; }
+.driver p { margin-top: 4px; color: var(--ink-2); font-size: 12.5px; }
+.driver .gapbar { margin: 12px 0 4px; height: 6px; border-radius: 4px; background: var(--line); position: relative; }
+.driver .gapbar i { position: absolute; left: 0; top: 0; bottom: 0; width: 94.7%; border-radius: 4px; background: linear-gradient(90deg, rgba(255,107,94,.3), var(--fail)); }
+.driver .gapbar s { position: absolute; right: -1px; top: -4px; bottom: -4px; width: 2px; border-radius: 1px; background: var(--ink); }
+.driver .scale { position: relative; height: 14px; font: 10.5px var(--mono); color: var(--ink-3); }
+.driver .scale span { position: absolute; top: 0; }
+.fixes { margin: 10px -8px 0; }
+.fixes .cap { padding: 0 8px 4px; color: var(--ink-3); font-size: 12px; }
+.fix { display: grid; grid-template-columns: minmax(0,1fr) 92px; gap: 4px 12px; padding: 9px 8px; border-radius: 9px; align-items: center; }
+.fix:hover, .fix.on { background: rgba(255,255,255,.035); }
+.fix .what { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fix .what .num { color: var(--ink-3); font-size: 11.5px; margin-left: 4px; }
+.fix .gain { text-align: right; font: 500 12.5px var(--mono); color: var(--pass); }
+.fix .fill { height: 3px; border-radius: 2px; background: var(--line); position: relative; overflow: hidden; }
+.fix .fill i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--pass); }
+.fix .cost { font-size: 11.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.fix .cost.warn { color: var(--near); }
+.fix .acts { grid-column: 1 / -1; display: flex; gap: 6px; margin-top: 6px; }
+.btn { height: 28px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line-2); background: transparent; color: var(--ink-2); font: 500 12px var(--font); display: inline-flex; align-items: center; cursor: pointer; }
+.btn:hover { color: var(--ink); border-color: #334256; }
+.driver .more { display: none; }
+.btn.go { background: var(--blue); border-color: var(--blue); color: #fff; }
+
+.legend { position: absolute; z-index: 2; right: 18px; bottom: 18px; color: var(--ink-3); font-size: 11.5px; text-align: right; }
+.legend .ramp { width: 168px; height: 5px; margin: 7px 0 4px auto; border-radius: 3px; background: linear-gradient(90deg, #173b55, #2b80b3, #67c4ea, var(--lift)); }
+.legend .t { display: flex; justify-content: space-between; width: 168px; margin-left: auto; font: 10.5px var(--mono); }
+
+/* ---------- instruments ---------- */
+.gauges { grid-column: 2; grid-row: 3; display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); border-top: 1px solid var(--line); background: linear-gradient(180deg, #0b0f15, var(--panel)); }
+.g { padding: 14px 20px 12px; min-width: 0; position: relative; }
+.g + .g::before { content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 1px; background: var(--line); }
+.g .k { color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.g .v { margin-top: 2px; display: flex; align-items: baseline; gap: 5px; white-space: nowrap; min-width: 0; }
+.g .v b { font: 500 24px var(--mono); letter-spacing: -.03em; }
+.g .v u { text-decoration: none; color: var(--ink-3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.g .v em { font: 11.5px var(--mono); font-style: normal; margin-left: auto; }
+.tape { margin-top: 10px; height: 14px; position: relative; }
+.tape .base { position: absolute; left: 0; right: 0; top: 6px; height: 2px; border-radius: 1px; background: var(--line-2); }
+.tape .bad { position: absolute; top: 3px; height: 8px; border-radius: 2px; background: repeating-linear-gradient(135deg, rgba(255,107,94,.38) 0 2px, transparent 2px 5px); }
+.tape .req { position: absolute; top: 1px; width: 1px; height: 12px; background: var(--ink-2); }
+.tape .val { position: absolute; top: 2px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; border: 2px solid var(--stage); }
+.up { color: var(--pass); } .down { color: var(--fail); } .flat { color: var(--ink-3); }
+
+/* ---------- inspector ---------- */
+.insp { grid-column: 3; grid-row: 2 / 4; background: var(--panel); border-left: 1px solid var(--line); overflow: auto; }
+.ititle { padding: 18px 20px 6px; }
+.ititle h2 { font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+.ititle p { color: var(--ink-3); margin-top: 2px; }
+.sect { padding: 14px 10px 8px; }
+.sect + .sect { border-top: 1px solid var(--line); }
+.sect h4 { padding: 0 10px 6px; font-size: 12px; font-weight: 500; color: var(--ink-3); display: flex; align-items: baseline; gap: 8px; }
+.sect h4 .num { margin-left: auto; font-size: 11px; font-weight: 400; white-space: nowrap; }
+.p { display: flex; align-items: center; gap: 10px; padding: 0 10px; height: 32px; border-radius: 8px; min-width: 0; }
+.p:hover { background: rgba(255,255,255,.025); cursor: ew-resize; }
+.p .l { flex: 1; min-width: 0; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p .x { font: 12.5px var(--mono); color: var(--ink); white-space: nowrap; }
+.p .x u { text-decoration: none; color: var(--ink-3); margin-left: 4px; font-size: 11.5px; }
+.p.edit .x { padding: 4px 8px; border-radius: 7px; background: #0a0e14; box-shadow: inset 0 0 0 1px var(--blue), 0 0 0 3px var(--blue-soft); }
+.p.edit .l { color: var(--ink); }
+.p.pick .x::after { content: "›"; margin-left: 6px; color: var(--ink-3); }
+.p.calc .x { color: var(--ink-2); }
+.d { display: grid; grid-template-columns: minmax(0,1fr) auto 58px; gap: 10px; align-items: baseline; padding: 6px 10px; }
+.d .l { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.d .now { font: 12px var(--mono); color: var(--ink-3); white-space: nowrap; }
+.d .by { font: 500 12px var(--mono); text-align: right; }
+.won { margin: 10px 10px 6px; padding: 10px 12px; border-radius: 10px; background: rgba(76,195,138,.07); border: 1px solid rgba(76,195,138,.2); color: var(--ink-2); font-size: 12.5px; }
+.won b { color: var(--pass); font-weight: 600; }
+
+.mock { position: fixed; left: 14px; bottom: 46px; width: 208px; font-size: 11px; color: var(--ink-3); border: 1px dashed var(--line-2); border-radius: 8px; padding: 6px 9px; }
+
+@media (max-width: 1240px) { .app { grid-template-columns: 216px minmax(0,1fr) 288px; } .find { width: 170px; } .zoom { left: 18px; transform: none; } }
+@media (max-width: 1040px) { .app { grid-template-columns: 0 minmax(0,1fr) 280px; } .side, .mock { display: none; } .gauges { grid-template-columns: repeat(3, minmax(0,1fr)); } .g:nth-child(n+4) { display: none; } .find { display: none; } .driver { width: 260px; } .driver .fixes { display: none; } .driver .more { display: inline-flex; margin-top: 10px; } .legend { display: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- sidebar -->
+  <aside class="side">
+    <div class="brand">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3aa0d8" stroke-width="1.6" stroke-linejoin="round"><path d="M12 2.5 13.6 10 21.5 12.6 13.6 14 12 21.5 10.4 14 2.5 12.6 10.4 10Z"/></svg>
+      <span>Pteronautics<i>Works</i></span>
+    </div>
+    <div class="craft">
+      <svg viewBox="0 0 200 54" aria-hidden="true">
+        <path d="M30 23.5 100 22 170 23.5 170 31 100 34 30 31Z" fill="rgba(58,160,216,.22)" stroke="#5cb4e4" stroke-width=".8"/>
+        <path d="M100 6c2.6 0 3.4 4 3.4 9l-.3 28c-.2 4-1.4 8-2 9h-2.2c-.6-1-1.8-5-2-9l-.3-28c0-5 .8-9 3.4-9Z" fill="#1d2632" stroke="#8796a8" stroke-width=".7"/>
+        <path d="M84 45.5 100 44.5 116 45.5 116 50 100 51 84 50Z" fill="#1d2632" stroke="#8796a8" stroke-width=".7"/>
+        <path d="M91 5h18" stroke="#aab4c3" stroke-width="1"/>
+      </svg>
+      <div class="nm"><b>Kestrel</b><em>rev 14</em></div>
+      <div class="role">Electric survey drone, endurance-push</div>
+    </div>
+    <div class="scroll">
+      <div class="head">Parts<span class="num">22.43 kg</span></div>
+      <a class="row" href="#"><span class="l">Fuselage</span><span class="v">1.65 m</span></a>
+      <a class="row on" href="#"><span class="l">Wing</span><span class="v">3.20 m</span></a>
+      <a class="row" href="#"><span class="l">Horizontal tail</span><span class="v">0.16 m²</span></a>
+      <a class="row" href="#"><span class="l">Fin and rudder</span><span class="v">0.11 m²</span></a>
+      <a class="row" href="#"><span class="l">Motor and 18×10 prop</span><span class="v">1.5 kW</span></a>
+      <a class="row" href="#"><span class="l">Battery, 6S</span><span class="v">888 Wh</span></a>
+      <a class="row" href="#"><span class="l">Camera and LiDAR</span><span class="v">4.5 kg</span></a>
+      <a class="row" href="#"><span class="l">Avionics</span><span class="v">1.4 kg</span></a>
+      <a class="row" href="#"><span class="l">Servos, wiring, gear</span><span class="v">1.8 kg</span></a>
+
+      <div class="head">Requirements<span class="num">9 of 11 met</span></div>
+      <a class="row" href="#"><span class="flag" style="background:var(--fail)"></span><span class="l">Range</span><span class="v" style="color:var(--fail)">142 / 150 km</span></a>
+      <a class="row" href="#"><span class="flag" style="background:var(--near)"></span><span class="l">Stall speed</span><span class="v" style="color:var(--near)">17.9 / 18</span></a>
+      <a class="row" href="#"><span class="flag" style="background:var(--pass)"></span><span class="l" style="color:var(--ink-3)">9 more met</span></a>
+
+      <div class="head">Saved studies</div>
+      <a class="row" href="#"><span class="l">Span sweep</span><span class="v">13 runs</span></a>
+      <a class="row" href="#"><span class="l">Span against battery</span><span class="v">81 runs</span></a>
+      <a class="row" href="#"><span class="l">Snapshots</span><span class="v">3</span></a>
+    </div>
+    <div class="foot">Andrew Aguiar</div>
+  </aside>
+
+  <!-- top bar -->
+  <header class="top">
+    <a class="mode on" href="#">Design</a>
+    <a class="mode" href="#">Mission</a>
+    <a class="mode" href="#">Explore</a>
+    <a class="mode" href="#">Fly</a>
+    <a class="mode" href="#">Report</a>
+    <span class="spacer"></span>
+    <div class="find"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>Find a part or value<kbd>⌘K</kbd></div>
+    <a class="live" href="#" title="Open the analyses"><i></i>Up to date <span class="num" style="color:var(--ink-3)">17 ms</span></a>
+  </header>
+
+  <!-- canvas -->
+  <main class="canvas">
+    <svg id="stage" viewBox="-290 130 1122 440" preserveAspectRatio="xMidYMid meet" aria-label="Kestrel from above, in cruise">
+      <defs>
+        <linearGradient id="cl" x1="122" x2="730" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#173b55"/><stop offset=".12" stop-color="#2b80b3"/><stop offset=".25" stop-color="#67c4ea"/>
+          <stop offset=".32" stop-color="#e9c27a"/><stop offset=".40" stop-color="#67c4ea"/><stop offset=".5" stop-color="#3c97cb"/>
+          <stop offset=".60" stop-color="#67c4ea"/><stop offset=".68" stop-color="#e9c27a"/><stop offset=".75" stop-color="#67c4ea"/>
+          <stop offset=".88" stop-color="#2b80b3"/><stop offset="1" stop-color="#173b55"/>
+        </linearGradient>
+        <linearGradient id="sheen" x1="0" y1="300" x2="0" y2="368" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".35" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".25"/>
+        </linearGradient>
+        <linearGradient id="body" x1="410" x2="442" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#121821"/><stop offset=".45" stop-color="#3a4656"/><stop offset=".6" stop-color="#2a3441"/><stop offset="1" stop-color="#10151d"/>
+        </linearGradient>
+        <linearGradient id="load" x1="0" y1="168" x2="0" y2="236" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stop-color="#3aa0d8" stop-opacity=".26"/><stop offset="1" stop-color="#3aa0d8" stop-opacity="0"/>
+        </linearGradient>
+        <filter id="soft" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="9"/></filter>
+        <filter id="halo" x="-20%" y="-80%" width="140%" height="260%"><feGaussianBlur stdDeviation="14"/></filter>
+      </defs>
+
+      <g class="flow" id="flow"></g>
+
+      <!-- shadow on the table -->
+      <g transform="translate(16 26)" filter="url(#soft)" opacity=".55" fill="#000">
+        <path d="M122 306.75 426 300 730 306.75 730 347.75 426 368 122 347.75Z"/>
+        <path d="M426 172c12 0 16 18 16 43l-1 115c-1 70-7 140-11 170h-8c-4-30-10-100-11-170l-1-115c0-25 4-43 16-43Z"/>
+        <path d="M346 458 426 452 506 458 506 486 426 494 346 486Z"/>
+      </g>
+
+      <g id="spanload"></g>
+
+      <!-- lift halo -->
+      <path d="M180 312 426 304 672 312 672 340 426 356 180 340Z" fill="#3aa0d8" opacity=".35" filter="url(#halo)"/>
+
+      <!-- previous design, span 3.00 m -->
+      <path d="M141 306.4 426 300 711 306.4 711 348.9 426 368 141 348.9Z" fill="none" stroke="#8a97a8" stroke-width="1" stroke-dasharray="3 4" opacity=".55"/>
+
+      <!-- wing, coloured by local lift -->
+      <path d="M122 306.75 426 300 730 306.75 730 347.75 426 368 122 347.75Z" fill="url(#cl)"/>
+      <path d="M122 306.75 426 300 730 306.75 730 347.75 426 368 122 347.75Z" fill="url(#sheen)"/>
+      <path d="M122 306.75 426 300 730 306.75" fill="none" stroke="#bfe6fa" stroke-width="1.1" opacity=".9"/>
+      <path d="M730 347.75 426 368 122 347.75" fill="none" stroke="#7cc0e6" stroke-width=".8" opacity=".7"/>
+      <path d="M122 306.75v41M730 306.75v41" stroke="#bfe6fa" stroke-width="1.1"/>
+      <path d="M150 337.5 300 330.2M552 330.2 702 337.5M305 330 410 325.2M442 325.2 547 330" stroke="#0a1520" stroke-width="1" opacity=".55"/>
+      <g stroke="#fff" stroke-width=".5" opacity=".12"><path d="M198 305v45M274 303.4v40M350 301.7v61M502 301.7v61M578 303.4v40M654 305v45"/></g>
+
+      <!-- tail -->
+      <path d="M346 458 426 452 506 458 506 486 426 494 346 486Z" fill="#1a222d" stroke="#8796a8" stroke-width=".9"/>
+      <path d="M350 480 426 486 502 480" fill="none" stroke="#0a0e14" stroke-width="1" opacity=".7"/>
+      <!-- fuselage -->
+      <path d="M426 172c12 0 16 18 16 43l-1 115c-1 70-7 140-11 170h-8c-4-30-10-100-11-170l-1-115c0-25 4-43 16-43Z" fill="url(#body)" stroke="#8796a8" stroke-width=".9"/>
+      <path d="M426 186c4 0 6 8 6 18s-2 16-6 16-6-6-6-16 2-18 6-18Z" fill="#0b1118" stroke="#4d5b6c" stroke-width=".6"/>
+      <rect x="418" y="258" width="16" height="26" rx="5" fill="none" stroke="#56657a" stroke-width=".8"/>
+      <rect x="424.6" y="442" width="2.8" height="60" rx="1.4" fill="#aab4c3"/>
+      <!-- propeller -->
+      <ellipse cx="426" cy="166" rx="47" ry="3.5" fill="#cfd8e3" opacity=".08"/>
+      <path d="M381 166h90" stroke="#cfd8e3" stroke-width="1.6" stroke-linecap="round" opacity=".55"/>
+      <circle cx="426" cy="167" r="5" fill="#dfe6ee"/>
+
+      <!-- CG and neutral point -->
+      <path d="M426 330.3 431.5 339 420.5 339Z" fill="#ff8b72"/>
+      <circle cx="426" cy="323.4" r="6" fill="#0a0e14" stroke="#fff" stroke-width="1.3"/>
+      <path d="M426 317.4a6 6 0 0 1 6 6h-6Zm0 12a6 6 0 0 1-6-6h6Z" fill="#fff"/>
+      <path d="M447 323.4h22l26 92h20" fill="none" stroke="#56657a" stroke-width=".8"/>
+      <g font-family="JetBrains Mono" font-size="11">
+        <text x="520" y="412" fill="#aab4c3">CG 36.4%  NP 48.6%</text>
+        <text x="520" y="428" fill="#4cc38a">static margin 12.2% MAC</text>
+      </g>
+
+      <!-- span dimension -->
+      <g font-family="JetBrains Mono" font-size="11.5">
+        <path d="M122 356v180M730 356v180" stroke="#3aa0d8" stroke-width=".7" stroke-dasharray="2 4" opacity=".5"/>
+        <path d="M122 530h608" stroke="#3aa0d8" stroke-width="1"/>
+        <path d="M122 524v12M730 524v12" stroke="#3aa0d8" stroke-width="1.2"/>
+        <rect x="372" y="518" width="108" height="24" rx="12" fill="#0c1016" stroke="#3aa0d8"/>
+        <text x="386" y="534" fill="#e8edf4">3.20 m</text>
+        <text x="438" y="534" fill="#4cc38a" font-size="10.5">+0.20</text>
+      </g>
+
+      <!-- wingtip handles -->
+      <circle cx="122" cy="327" r="9" fill="#0c1016" stroke="#3aa0d8" stroke-width="1.4"/>
+      <path d="M118.5 327h7M120 324.5l-2.5 2.5 2.5 2.5M124 324.5l2.5 2.5-2.5 2.5" fill="none" stroke="#3aa0d8" stroke-width="1.1"/>
+      <circle cx="730" cy="327" r="20" fill="#3aa0d8" opacity=".12"/>
+      <circle cx="730" cy="327" r="9" fill="#3aa0d8"/>
+      <path d="M726.5 327h7M728 324.5l-2.5 2.5 2.5 2.5M732 324.5l2.5 2.5-2.5 2.5" fill="none" stroke="#fff" stroke-width="1.2"/>
+    </svg>
+
+    <nav class="chip zoom" aria-label="Zoom"><span>Mission</span><span class="on">Vehicle</span><span>Wing</span><span>Section</span><span>Boundary layer</span></nav>
+    <nav class="chip views" aria-label="View"><span class="on">Above</span><span>3D</span><span>Side</span></nav>
+
+    <section class="driver" aria-label="What limits the design">
+      <h3>Range is <b>8 km short</b></h3>
+      <p>R-02 asks for 150 km at the best-range speed. Kestrel reaches 142.</p>
+      <div class="gapbar"><i></i><s></s></div>
+      <div class="scale"><span style="left:0">0</span><span style="right:0">150 km</span></div>
+      <button class="btn more">See 3 ways to close it</button>
+      <div class="fixes">
+        <div class="cap">Ways to close it</div>
+        <div class="fix on">
+          <span class="what">Bigger battery<span class="num">888 → 965 Wh</span></span><span class="gain">+9 km</span>
+          <span class="fill"><i style="width:100%"></i></span><span class="cost warn">stall then fails</span>
+          <span class="acts"><button class="btn go">Apply</button><button class="btn">Show on the drawing</button></span>
+        </div>
+        <div class="fix">
+          <span class="what">Longer span<span class="num">3.20 → 3.40 m</span></span><span class="gain">+6 km</span>
+          <span class="fill"><i style="width:75%"></i></span><span class="cost">at the span limit</span>
+        </div>
+        <div class="fix">
+          <span class="what">More taper<span class="num">0.60 → 0.45</span></span><span class="gain">+3 km</span>
+          <span class="fill"><i style="width:37%"></i></span><span class="cost">0.1 kg lighter</span>
+        </div>
+      </div>
+    </section>
+
+    <div class="legend">Local lift, as a share of stall<div class="ramp"></div><div class="t"><span>0</span><span>0.5</span><span>stall</span></div></div>
+  </main>
+
+  <!-- inspector -->
+  <aside class="insp">
+    <div class="ititle"><h2>Wing</h2><p>NACA 4415, aspect ratio 11.1, 3.10 kg</p></div>
+    <div class="sect">
+      <h4>Planform</h4>
+      <div class="p edit"><span class="l">Span</span><span class="x">3.20<u>m</u></span></div>
+      <div class="p"><span class="l">Root chord</span><span class="x">0.36<u>m</u></span></div>
+      <div class="p"><span class="l">Taper ratio</span><span class="x">0.60</span></div>
+      <div class="p"><span class="l">Sweep at quarter chord</span><span class="x">0<u>°</u></span></div>
+      <div class="p"><span class="l">Dihedral</span><span class="x">3<u>°</u></span></div>
+      <div class="p"><span class="l">Twist at the tip</span><span class="x">−2<u>°</u></span></div>
+    </div>
+    <div class="sect">
+      <h4>Section and structure</h4>
+      <div class="p pick"><span class="l">Airfoil</span><span class="x">NACA 4415</span></div>
+      <div class="p"><span class="l">Root leading edge</span><span class="x">0.52<u>m</u></span></div>
+      <div class="p pick"><span class="l">Spar</span><span class="x">Carbon UD</span></div>
+      <div class="p calc"><span class="l">Mass, from the spar sizing</span><span class="x">3.10<u>kg</u></span></div>
+    </div>
+    <div class="sect">
+      <h4>Your last edit<span class="num">span 3.00 → 3.20 m</span></h4>
+      <div class="d"><span class="l">Range</span><span class="now">142 km</span><span class="by up">+7</span></div>
+      <div class="d"><span class="l">Endurance</span><span class="now">109 min</span><span class="by up">+6</span></div>
+      <div class="d"><span class="l">Stall speed</span><span class="now">17.9 m/s</span><span class="by up">−0.5</span></div>
+      <div class="d"><span class="l">Best lift-to-drag</span><span class="now">17.0</span><span class="by up">+0.6</span></div>
+      <div class="d"><span class="l">Takeoff mass</span><span class="now">22.43 kg</span><span class="by down">+0.21</span></div>
+      <div class="won"><b>Stall speed now meets R-03.</b> It dropped below 18 m/s.</div>
+    </div>
+  </aside>
+
+  <!-- instruments -->
+  <section class="gauges" aria-label="Key numbers against their requirements">
+    <div class="g"><div class="k">Range</div><div class="v"><b class="down">142</b><u>km</u><em class="up">+7</em></div>
+      <div class="tape"><span class="base"></span><span class="bad" style="left:0;width:60%"></span><span class="req" style="left:60%"></span><span class="val" style="left:52%;background:var(--fail)"></span></div></div>
+    <div class="g"><div class="k">Endurance</div><div class="v"><b>109</b><u>min</u><em class="up">+6</em></div>
+      <div class="tape"><span class="base"></span><span class="bad" style="left:0;width:45%"></span><span class="req" style="left:45%"></span><span class="val" style="left:66%;background:var(--pass)"></span></div></div>
+    <div class="g"><div class="k">Stall speed</div><div class="v"><b style="color:var(--near)">17.9</b><u>m/s</u><em class="up">−0.5</em></div>
+      <div class="tape"><span class="base"></span><span class="bad" style="left:56%;right:0"></span><span class="req" style="left:56%"></span><span class="val" style="left:54.5%;background:var(--near)"></span></div></div>
+    <div class="g"><div class="k">Static margin</div><div class="v"><b>12.2</b><u>% MAC</u><em class="flat">±0</em></div>
+      <div class="tape"><span class="base"></span><span class="bad" style="left:0;width:20%"></span><span class="bad" style="left:80%;right:0"></span><span class="req" style="left:20%"></span><span class="req" style="left:80%"></span><span class="val" style="left:49%;background:var(--pass)"></span></div></div>
+    <div class="g"><div class="k">Takeoff mass</div><div class="v"><b>22.43</b><u>kg</u><em class="down">+0.21</em></div>
+      <div class="tape"><span class="base"></span><span class="bad" style="left:70%;right:0"></span><span class="req" style="left:70%"></span><span class="val" style="left:55%;background:var(--pass)"></span></div></div>
+  </section>
+</div>
+<div class="mock">Mockup. The fixes and the edit's effects are illustrative, not computed.</div>
+
+<script>
+// Air streaming past the aircraft and the span load over the wing (drawing only, for the mockup)
+const NS = 'http://www.w3.org/2000/svg';
+const flow = document.getElementById('flow');
+const tipL = 122, tipR = 730, cx = 426;
+for (let x = -300; x <= 860; x += 24) {
+  let d = '';
+  for (let y = 110; y <= 600; y += 6) {
+    const dx = x - cx;
+    let px = x + 14 * Math.sign(dx) * Math.exp(-Math.abs(dx) / 26) * Math.exp(-(((y - 300) / 140) ** 2));
+    for (const t of [tipL, tipR]) {
+      const s = y - 345;
+      if (s > 0) px += Math.exp(-(((x - t) / 30) ** 2)) * Math.min(1, s / 90) * 9 * Math.sin(s / 11 + (t === tipL ? 0 : Math.PI));
+    }
+    d += (d ? 'L' : 'M') + px.toFixed(1) + ' ' + y;
+  }
+  const p = document.createElementNS(NS, 'path');
+  p.setAttribute('d', d);
+  p.style.animationDelay = (-((x * 37) % 240) / 100) + 's';
+  flow.appendChild(p);
+}
+for (const t of [tipL, tipR]) {
+  for (const ph of [0, Math.PI]) {
+    let d = '';
+    for (let y = 340; y <= 600; y += 2) {
+      const s = y - 340, r = 3 + 9 * Math.min(1, s / 70);
+      d += (d ? 'L' : 'M') + (t + r * Math.sin(s / 8 + ph)).toFixed(1) + ' ' + y;
+    }
+    const p = document.createElementNS(NS, 'path');
+    p.setAttribute('d', d); p.setAttribute('class', 'vx');
+    p.style.opacity = ph ? .22 : .5;
+    flow.appendChild(p);
+  }
+}
+const sl = document.getElementById('spanload'), base = 240, hgt = 62;
+let ell = '', act = '';
+for (let i = 0; i <= 120; i++) {
+  const eta = -1 + 2 * i / 120, x = cx + eta * (tipR - cx);
+  const e = Math.sqrt(Math.max(0, 1 - eta * eta));
+  const a = e * (1 + .05 * (1 - eta * eta) - .07 * Math.abs(eta) * e);
+  ell += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + (base - hgt * e).toFixed(1);
+  act += (i ? 'L' : 'M') + x.toFixed(1) + ' ' + (base - hgt * a).toFixed(1);
+}
+sl.innerHTML =
+  `<path d="${act}L${tipR} ${base}L${tipL} ${base}Z" fill="url(#load)"/>` +
+  `<path d="${ell}" fill="none" stroke="#8a97a8" stroke-width=".8" stroke-dasharray="3 4" opacity=".6"/>` +
+  `<path d="${act}" fill="none" stroke="#7cc7ee" stroke-width="1.4"/>` +
+  `<path d="M${tipL} ${base}H${tipR}" stroke="#3aa0d8" stroke-width=".6" opacity=".4"/>` +
+  `<text x="${tipL - 16}" y="${base - 22}" text-anchor="end" font-family="Space Grotesk" font-size="12.5" fill="#aab4c3">Span load</text>` +
+  `<text x="${tipL - 16}" y="${base - 6}" text-anchor="end" font-family="JetBrains Mono" font-size="10.5" fill="#6b7787">e 0.992, dashed elliptic</text>`;
+</script>
+</body>
+</html>

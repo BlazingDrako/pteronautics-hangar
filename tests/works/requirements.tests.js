@@ -24,6 +24,7 @@ export function requirementsTests(log) {
   // history
   const id = '__hist-test';
   clearHistory(id);
+  try { localStorage.removeItem('works-history:snap:' + id); localStorage.removeItem('works-history:cause:' + id); } catch { }   // a clean start on every run
   ok('describeEdit names the part, the parameter and the unit', describeEdit(doc, 'battery.energy', 1000) === 'Battery 6S · Energy → 1000 Wh', describeEdit(doc, 'battery.energy', 1000));
   ok('the first record only takes a snapshot', recordStatuses(id, g.outputs('requirements').list).length === 0 && history(id).length === 0);
   const d2 = clone(doc); noteEdit(id, describeEdit(d2, 'payload.mass', 7)); applyEdit(d2, 'payload.mass', 7);

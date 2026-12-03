@@ -65,6 +65,9 @@ const ICONS = {
   moon: '<path d="M20 14.5 A8 8 0 1 1 9.5 4 A6.5 6.5 0 0 0 20 14.5 Z"/>',
   back: '<path d="M15 5 L8 12 L15 19"/>',
   orbit: '<circle cx="12" cy="12" r="3.2"/><ellipse cx="12" cy="12" rx="10" ry="4.6" transform="rotate(-28 12 12)"/><circle cx="20.3" cy="7.6" r="1.3"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20 L16 16"/>',
+  undo: '<path d="M9 14 L4 9 L9 4"/><path d="M4 9 H14 A6 6 0 0 1 14 21 H10"/>',
+  redo: '<path d="M15 14 L20 9 L15 4"/><path d="M20 9 H10 A6 6 0 0 0 10 21 H14"/>',
   pilot: '<path d="M2 13 H8 L10 9 L14 17 L16 13 H22"/><circle cx="12" cy="12" r="10" opacity=".35"/>',
 };
 export function icon(name) {

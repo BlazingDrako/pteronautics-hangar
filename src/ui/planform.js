@@ -93,12 +93,13 @@ function placeLabels(svg, labels, bounds, avoid = []) {
 
 // Fit the airframe into box {x, y, w, h} (px) and draw it. opts.detail adds shading and the control surfaces;
 // opts.clMap = { strips, clmax } colours the wing by local cℓ / cℓ,max. Returns the world → px transform and scale.
-export function planformShapes(svg, doc, box, { detail = true, clMap = null, compact = false } = {}) {
+export function planformShapes(svg, doc, box, { detail = true, clMap = null, compact = false, lock = null } = {}) {
   const A = airframe(doc), id = 'pf' + (++uid);
   const spanW = 2 * A.yMax, len = A.xMax - A.xMin;
-  const k = Math.min(box.w / spanW, box.h / len);
-  const cx = box.x + box.w / 2, top = box.y + (box.h - len * k) / 2;
-  const T = (x, y) => [cx + y * k, top + (x - A.xMin) * k];
+  // lock: { k, cx, top, xMin } keeps the scale and placement while the airframe is being dragged
+  const k = lock ? lock.k : Math.min(box.w / spanW, box.h / len);
+  const cx = lock ? lock.cx : box.x + box.w / 2, top = lock ? lock.top : box.y + (box.h - len * k) / 2, xMin = lock ? lock.xMin : A.xMin;
+  const T = (x, y) => [cx + y * k, top + (x - xMin) * k];
   const P = pts => pts.map(([x, y]) => T(x, y));
 
   const defs = s('defs');
@@ -207,23 +208,23 @@ export function planformShapes(svg, doc, box, { detail = true, clMap = null, com
       svg.append(s('circle', { cx: rx, cy: ry, r: r.R * k, class: 'pf-rotor' }), s('circle', { cx: rx, cy: ry, r: Math.max(1.5, 0.1 * k), class: 'pf-hub' }));
     }
   }
-  return { A, T, k };
+  return { A, T, k, cx, top, xMin };
 }
 
 // The workspace vehicle view, drawn at the canvas's own pixel size so the airframe fills it.
 // out: graph outputs { geometry, aero, mass, stability } (any may be null while stale or failed).
 // opts.reserveRight: px kept free on the right for the floating lens panels.
-export function vehicleView(doc, out, layers, size = { w: 900, h: 640 }, { reserveRight = 0 } = {}) {
+export function vehicleView(doc, out, layers, size = { w: 900, h: 640 }, { reserveRight = 0, reserveLeft = 0, reserveTop = 0, reserveBottom = 0, ghost = null, flow = false, handles = false, lock = null } = {}) {
   const W = Math.max(320, size.w), H = Math.max(320, size.h);
   const svg = s('svg', { class: 'main', viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: 'img', 'aria-label': `${doc.name} top view to scale, coloured by local lift, with span load, centre of gravity and neutral point` });
   const g = out.geometry, ae = out.aero, m = out.mass, st = out.stability;
   const narrow = W < 560;
-  const left = 18, right = reserveRight + 18, head = 30;
+  const left = 18 + reserveLeft, right = reserveRight + 18, head = 30 + reserveTop;
   const band = layers.load && ae && st ? (narrow ? 56 : Math.max(60, Math.min(120, H * 0.15))) : 0;
-  const box = { x: left, y: head + band + (band ? 20 : 0), w: W - left - right, h: H - head - band - (band ? 20 : 0) - 50 };
+  const box = { x: left, y: head + band + (band ? 20 : 0), w: W - left - right, h: H - head - band - (band ? 20 : 0) - 50 - reserveBottom };
   const sec = out.sections || g, clmax = sec ? Math.min(sec.root.clmax, sec.tip.clmax) : 1.4;
   const strips = ae && st ? ae.spanLoad(st.CLtrim) : null;
-  const { A, T, k } = planformShapes(svg, doc, box, { clMap: layers.clmap && strips ? { strips, clmax } : null });
+  const fit = planformShapes(svg, doc, box, { clMap: layers.clmap && strips ? { strips, clmax } : null, lock }), { A, T, k } = fit;
 
   // span load band above the airframe: c·cℓ / c̄ along the span against the elliptic loading of the same lift
   if (band && strips) {
@@ -240,11 +241,11 @@ export function vehicleView(doc, out, layers, size = { w: 900, h: 640 }, { reser
     svg.append(s('path', { d: path(E), class: 'pf-ellipse' }));
     svg.append(s('line', { x1: T(0, -s0)[0], y1: base, x2: T(0, s0)[0], y2: base, class: 'pf-dim' }));
     // the longest description that fits beside the title without running under the lenses
-    const room = W - right - 18 - textWidth('Span load', '600 12.5px "Space Grotesk"') - 10;
+    const room = W - right - left - textWidth('Span load', '600 12.5px "Space Grotesk"') - 10;
     const options = [`c·cℓ/c̄ at cruise trim, CL ${fx(st.CLtrim, 2)} · span efficiency ${fx(ae.eInv, 3)} · dashed line is elliptic`,
       `CL ${fx(st.CLtrim, 2)} at cruise · e ${fx(ae.eInv, 3)} · dashed: elliptic`, `CL ${fx(st.CLtrim, 2)} · e ${fx(ae.eInv, 3)}`, `CL ${fx(st.CLtrim, 2)}`];
     const sub = options.find(o => textWidth(o, '400 11.5px "Space Grotesk"') <= room) || '';
-    const t = s('text', { x: 18, y: 19, class: 'pf-lbl' }, 'Span load');
+    const t = s('text', { x: left, y: head - 11, class: 'pf-lbl' }, 'Span load');
     if (sub) t.append(s('tspan', { class: 'pf-lbl-s', dx: 8 }, sub));
     svg.append(t);
     // drop lines from the band to the wing tips tie the two views together
@@ -288,7 +289,40 @@ export function vehicleView(doc, out, layers, size = { w: 900, h: 640 }, { reser
       labels.push({ ax: px + first * r, ay: py, text: `${it.name} · ${fx(it.mass, 2)} kg`, candidates: w => [...column(first, py, w), ...column(-first, py, w)] });
     });
   }
-  placeLabels(svg, labels, { x0: 6, x1: W - right, y0: head + (band ? band + 6 : 0), y1: H - 44 });
+  placeLabels(svg, labels, { x0: left - 12, x1: W - right, y0: head + (band ? band + 6 : 0), y1: H - 44 - reserveBottom });
+
+  // the previous design (or a previewed change), dashed, wherever its outline differs from this one
+  if (ghost) {
+    try {
+      const G = airframe(ghost), key = a => JSON.stringify([a.wingPoly, a.tail?.poly, a.L, a.d].flat(3).map(v => +(+v).toFixed(4)));
+      if (key(G) !== key(A)) {
+        const gg = s('g', { class: 'pf-ghost' });
+        gg.append(s('path', { d: path(G.wingPoly.map(([x, y]) => T(x, y))) + ' Z' }));
+        if (G.tail) gg.append(s('path', { d: path(G.tail.poly.map(([x, y]) => T(x, y))) + ' Z' }));
+        if (G.L > 0 && (Math.abs(G.L - A.L) > 1e-4 || Math.abs(G.d - A.d) > 1e-4)) {
+          const up = [], dn = []; for (let i = 0; i <= 32; i++) { const x = G.L * i / 32, hw = bodyHalf(G.L, G.d, x); up.push(T(x, hw)); dn.push(T(x, -hw)); }
+          gg.append(s('path', { d: path([...up, ...dn.reverse()]) + ' Z' }));
+        }
+        svg.append(gg);
+      }
+    } catch { /* a ghost that cannot be drawn is simply left out */ }
+  }
+  if (flow) flowLines(svg, A, T, k, W, H);
+  if (handles) {
+    const s0 = A.P.s, xm = A.le(1) + A.ch(1) / 2;
+    for (const sg of [-1, 1]) {
+      const [hx, hy] = T(xm, sg * s0);
+      const g = s('g', { class: 'pf-handle', 'data-handle': 'span', 'data-side': sg, tabindex: 0, role: 'slider', 'aria-label': 'Wingspan: drag sideways', 'aria-valuenow': fx(A.P.b, 2) });
+      g.append(s('circle', { cx: hx, cy: hy, r: 16, class: 'hit' }), s('circle', { cx: hx, cy: hy, r: 8.5 }),
+        s('path', { d: `M${hx - 4},${hy} h8 M${hx - 2},${hy - 2.6} l-2.6,2.6 2.6,2.6 M${hx + 2},${hy - 2.6} l2.6,2.6 -2.6,2.6` }));
+      svg.append(g);
+    }
+    const [rx, ry] = T(A.le(0) + A.ch(0) * 0.5, 0), bx = rx + Math.max(A.d / 2 * k, 6) + 16;
+    const g = s('g', { class: 'pf-handle alt', 'data-handle': 'wingx', tabindex: 0, role: 'slider', 'aria-label': 'Wing position along the fuselage: drag up or down' });
+    g.append(s('circle', { cx: bx, cy: ry, r: 15, class: 'hit' }), s('circle', { cx: bx, cy: ry, r: 7.5 }),
+      s('path', { d: `M${bx},${ry - 3.5} v7 M${bx - 2.4},${ry - 1.4} l2.4,-2.4 2.4,2.4 M${bx - 2.4},${ry + 1.4} l2.4,2.4 2.4,-2.4` }));
+    svg.append(g);
+  }
 
   // ---- footer: span dimension under the airframe; colour bar bottom-left; scale bar bottom-right ----
   const y0 = H - 22, dimY = T(A.xMax, 0)[1] + 16;
@@ -302,12 +336,44 @@ export function vehicleView(doc, out, layers, size = { w: 900, h: 640 }, { reser
   if (layers.clmap && strips) {
     const cid = 'cb' + (++uid), defs = s('defs'), bw = 150;
     defs.innerHTML = `<linearGradient id="${cid}">${Array.from({ length: 11 }, (_, i) => `<stop offset="${i / 10}" stop-color="${rampColor(i / 10)}"/>`).join('')}</linearGradient>`;
-    svg.append(defs, s('rect', { x: 18, y: y0 - 4, width: bw, height: 8, rx: 4, fill: `url(#${cid})` }),
-      s('text', { x: 18, y: y0 - 11, class: 'pf-lbl-s' }, 'Local cℓ / cℓ,max'));
-    for (const [t, lab] of [[0, '0'], [0.5, '0.5'], [1, '1 stall']]) svg.append(s('text', { x: 18 + bw * t, y: y0 + 17, class: 'pf-lbl-s', 'text-anchor': t === 0 ? 'start' : t === 1 ? 'end' : 'middle' }, lab));
+    const cx0 = W - right - bw;
+    svg.append(defs, s('rect', { x: cx0, y: y0 - 3, width: bw, height: 6, rx: 3, fill: `url(#${cid})` }),
+      s('text', { x: W - right, y: y0 - 11, class: 'pf-lbl-s', 'text-anchor': 'end' }, 'Local lift, as a share of stall'));
+    for (const [t, lab] of [[0, '0'], [0.5, '0.5'], [1, 'stall']]) svg.append(s('text', { x: cx0 + bw * t, y: y0 + 16, class: 'pf-lbl-s num', 'text-anchor': t === 0 ? 'start' : t === 1 ? 'end' : 'middle' }, lab));
   }
-  const bar = 0.5 * k, bx1 = W - right;
+  const bar = 0.5 * k, bx1 = W - right - (layers.clmap && strips ? 190 : 0);
   svg.append(s('path', { d: `M${bx1 - bar},${y0} L${bx1},${y0} M${bx1 - bar},${y0 - 4} L${bx1 - bar},${y0 + 4} M${bx1},${y0 - 4} L${bx1},${y0 + 4}`, class: 'pf-dim', style: 'stroke-width:1.5' }));
   svg.append(s('text', { x: bx1 - bar / 2, y: y0 - 8, class: 'pf-lbl-s', 'text-anchor': 'middle' }, '0.5 m'));
-  return { svg, T, k, A };
+  return { svg, T, k, A, fit: { k, cx: fit.cx, top: fit.top, xMin: fit.xMin } };
+}
+
+// Air streaming past the airframe from the nose, bulging round the body, and the wake rolling up behind each
+// wing tip, drawn as dashes that drift with the flow (still under reduced motion)
+function flowLines(svg, A, T, k, W, H) {
+  const g = s('g', { class: 'pf-flow', 'aria-hidden': 'true' });
+  const s0 = A.P.s, cx = T(0, 0)[0], tips = [T(0, -s0)[0], T(0, s0)[0]];
+  const span = tips[1] - tips[0], yTE = T(A.le(1) + A.ch(1), 0)[1], yW = T(A.le(0) + A.ch(0) / 2, 0)[1];
+  const bodyR = Math.max(5, A.d / 2 * k), gap = Math.max(18, Math.min(30, span / 22));
+  for (let x = gap / 2; x < W; x += gap) {
+    let d = '';
+    for (let y = 0; y <= H; y += 6) {
+      const dx = x - cx;
+      let px = x + bodyR * 1.15 * Math.sign(dx) * Math.exp(-Math.abs(dx) / (bodyR * 1.8)) * Math.exp(-(((y - yW) / (0.3 * span)) ** 2));
+      for (const t of tips) {
+        const sy = y - yTE;
+        if (sy > 0) px += Math.exp(-(((x - t) / (gap * 1.3)) ** 2)) * Math.min(1, sy / (0.12 * span)) * gap * 0.38 * Math.sin(sy / (gap * 0.42) + (t < cx ? 0 : Math.PI));
+      }
+      d += (d ? 'L' : 'M') + px.toFixed(1) + ',' + y;
+    }
+    g.append(s('path', { d, style: `animation-delay:${(-((x * 37) % 240) / 100).toFixed(2)}s` }));
+  }
+  for (const t of tips) for (const ph of [0, Math.PI]) {
+    let d = '';
+    for (let y = yTE - 4; y <= H; y += 2) {
+      const sy = y - yTE + 4, r = 2.5 + gap * 0.42 * Math.min(1, sy / (0.08 * span));
+      d += (d ? 'L' : 'M') + (t + r * Math.sin(sy / 7 + ph)).toFixed(1) + ',' + y;
+    }
+    g.append(s('path', { d, class: 'vx' + (ph ? ' back' : '') }));
+  }
+  svg.insertBefore(g, svg.firstChild);
 }
