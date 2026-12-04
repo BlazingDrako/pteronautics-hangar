@@ -12,8 +12,8 @@
   <script type="importmap">
   {
     "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      "three": "./lib/three/build/three.module.js",
+      "three/addons/": "./lib/three/examples/jsm/"
     }
   }
   </script>
@@ -61,7 +61,7 @@
   <p class="keys" id="keys"><kbd>[</kbd> <kbd>]</kbd> span · <kbd>L</kbd> lift · <kbd>S</kbd> smoke · <kbd>R</kbd> reset · drag to orbit</p>
 
   <div class="fallback" id="fallback" hidden>
-    <p><b>Hangar needs WebGL 2 and an internet connection the first time</b> (it loads three.js from a CDN).</p>
+    <p><b>Hangar needs a browser with WebGL 2.</b></p>
   </div>
 
   <script type="module" src="js/main.js"></script>

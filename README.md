@@ -8,7 +8,7 @@ This repository was `pteronautics-works`. Works' engine (the vehicle document, t
 
 A prototype of its first ten seconds (`index.html`, `js/`, `css/hangar.css`): the lights come up on a glider in a hangar; pull a wingtip and the span follows on a spring while smoke from a rake and two tip wands flows through the wing's vortex wake on the GPU. The readouts (span, aspect ratio, best glide, tip vortex strength, root bending) still come from a stand-in model (`js/aero.js`); Phase 1 of the plan puts them on Works' engine.
 
-It loads three.js from a CDN for now, so the first visit needs an internet connection.
+It draws with three.js r170, kept in `lib/three/` (MIT; see its `SOURCE.md`), so it runs offline like the rest of the family.
 
 ## Works, at `/works/` until Hangar replaces it
 
@@ -87,6 +87,7 @@ Open http://localhost:8780/tests/ with the server running. The page runs:
 
 ```
 index.html, css/hangar.css     Hangar: the page and its styles
+lib/three/                     three.js r170 and the add-ons Hangar uses (MIT; do not edit)
 js/                            Hangar's scene: hangar.js (the room and lights), glider.js (lofted geometry), gpuSmoke.js (smoke on the GPU), aero.js (stand-in model and the vortex wake), main.js
 PLAN.md                        the plan for Hangar to replace Works
 works/index.html, css/works.css  Works: the page and its styles (design tokens shared with Atlas); works/REDESIGN.md, works/mockups/

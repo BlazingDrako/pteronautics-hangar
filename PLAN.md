@@ -74,7 +74,8 @@ Each phase ends with something you can use and show, with the tests green. Fixed
 ### Phase 0 — Foundation
 
 - ✓ Rename the repository; Hangar's prototype at the root, Works at `/works/`, the engine left in place in `src/`. The family's links updated.
-- Vendor three.js into `lib/three`, and add the start scripts in the family pattern.
+- ✓ Vendor three.js into `lib/three`.
+- Add the start scripts in the family pattern.
 - The test page runs and passes in the renamed repository.
 - Load Kestrel's document and run its graph headless, with the outputs shown in the console.
 
@@ -173,6 +174,7 @@ The panels over the scene. Phase 6 can't happen until each Works feature has a h
 
 ## Where things stand
 
-- **4 December 2026:** the first-ten-seconds prototype runs. It has the intro, the lofted sailplane, the wingtip handles, GPU smoke through a horseshoe-vortex wake, and the readouts. It uses stand-in aerodynamics and loads three.js from a CDN.
+- **4 December 2026:** the first-ten-seconds prototype runs. It has the intro, the lofted sailplane, the wingtip handles, GPU smoke through a horseshoe-vortex wake, and the readouts. It uses stand-in aerodynamics.
 - **4 December 2026:** the repository renamed to `pteronautics-hangar`, with Hangar at the root and Works at `/works/`.
-- **Next:** the rest of Phase 0 (vendoring three.js), then Phase 1.
+- **4 December 2026:** three.js r170 vendored in `lib/three/`; no CDN.
+- **Next:** the rest of Phase 0 (start scripts, Kestrel's graph headless), then Phase 1.
