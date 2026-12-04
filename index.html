@@ -1,20 +1,69 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Pteronautics Works</title>
-<meta name="description" content="Pteronautics Works: vehicle-centred design on the Pteronautics solver core.">
-<meta name="theme-color" content="#0b0d11" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#f2f4f7" media="(prefers-color-scheme: light)">
-<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="assets/fonts/SpaceGrotesk.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="css/works.css">
-<script>try { var t = localStorage.getItem('works-theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) { }</script>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pteronautics Hangar</title>
+  <script>/* Works routes (#/v/kestrel) live under /works/ until Hangar replaces Works */
+    function toWorks() { if (location.hash.startsWith('#/')) location.replace('works/' + location.hash); }
+    toWorks(); addEventListener('hashchange', toWorks);</script>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/hangar.css">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
 </head>
 <body>
-<div id="app"></div>
-<noscript>Pteronautics Works needs JavaScript. Run <code>python3 serve.py</code> and open http://localhost:8790.</noscript>
-<script type="module" src="src/app.js"></script>
+  <canvas id="view" aria-label="A glider in a hangar with smoke flowing past it. Drag a wingtip to change the span."></canvas>
+
+  <div class="veil" id="veil"></div>
+
+  <header class="top">
+    <div class="brand">
+      <img src="assets/favicon.svg" alt="" width="22" height="22">
+      <span class="name">Pteronautics <b>Hangar</b></span>
+      <span class="chip">Prototype</span>
+    </div>
+    <nav class="layers" aria-label="Layers">
+      <div class="seg" role="group" aria-label="Smoke">
+        <span class="seg-label">Smoke</span>
+        <button data-smoke="both" aria-pressed="true">All</button>
+        <button data-smoke="rake" aria-pressed="false">Rake</button>
+        <button data-smoke="tips" aria-pressed="false">Tips</button>
+        <button data-smoke="off" aria-pressed="false">Off</button>
+      </div>
+      <button class="toggle" id="lift" aria-pressed="false">Lift colour</button>
+      <button class="toggle" id="sound" aria-pressed="false">Sound</button>
+      <button class="ghost" id="replay">Replay intro</button>
+      <a class="ghost" href="works/" title="Works, until Hangar replaces it">Works</a>
+    </nav>
+  </header>
+
+  <div class="tag" id="tag" hidden>
+    <span class="tag-dot"></span>
+    <span class="tag-text" id="tagText">Pull the wingtip</span>
+  </div>
+
+  <section class="readouts" id="readouts" aria-live="polite">
+    <div class="ro" data-k="span"><span class="ro-l">Span</span><span class="ro-v"><b>15.0</b> m</span><span class="ro-d"></span></div>
+    <div class="ro" data-k="AR"><span class="ro-l">Aspect ratio</span><span class="ro-v"><b>22.6</b></span><span class="ro-d"></span></div>
+    <div class="ro" data-k="ld"><span class="ro-l">Best glide</span><span class="ro-v"><b>32</b> : 1</span><span class="ro-d"></span></div>
+    <div class="ro" data-k="gamma"><span class="ro-l">Tip vortex Γ</span><span class="ro-v"><b>10.3</b> m²/s</span><span class="ro-d"></span></div>
+    <div class="ro" data-k="moment"><span class="ro-l">Root bending</span><span class="ro-v"><b>5.9</b> kN·m</span><span class="ro-d"></span></div>
+  </section>
+
+  <p class="note" id="note">380 kg sailplane at 90 km/h. Flow slowed for viewing; induced flow drawn ×3.</p>
+  <p class="keys" id="keys"><kbd>[</kbd> <kbd>]</kbd> span · <kbd>L</kbd> lift · <kbd>S</kbd> smoke · <kbd>R</kbd> reset · drag to orbit</p>
+
+  <div class="fallback" id="fallback" hidden>
+    <p><b>Hangar needs WebGL 2 and an internet connection the first time</b> (it loads three.js from a CDN).</p>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
 </body>
 </html>

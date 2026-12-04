@@ -1,10 +1,20 @@
-# Pteronautics Works
+# Pteronautics Hangar
 
-**Pteronautics Works** is the professional, vehicle-centred design program of the Pteronautics family. You design a whole vehicle, and Works couples the analyses for you: edit the wing and the aerodynamics, mass and balance, stability, performance and requirements all update, with a graph that shows what is current, what is stale and what it took to compute.
+**Pteronautics Hangar** is the vehicle design program of the Pteronautics family, and it is replacing **Pteronautics Works**. The vehicle is a physical object in a lit hangar: you shape it with your hands, put it in a wind tunnel, and fly it, on the same coupled analyses and validated solvers Works runs. See [PLAN.md](PLAN.md) for the plan and its phases.
 
-It runs on the same validated solver core as **Pteronautics Atlas**, the free educational aerospace tool. The two are separate programs: Works carries a recorded snapshot of the Atlas solvers in `core/`, and Atlas has no knowledge of Works.
+This repository was `pteronautics-works`. Works' engine (the vehicle document, the coupling graph, the analyses, the adapters and workers in `src/`, the Atlas solver snapshot in `core/` and the tests) carries over unchanged; its interface is being replaced. Until Hangar can do everything Works does, Works itself stays here at **`/works/`**.
 
-## What works today
+## What Hangar is today
+
+A prototype of its first ten seconds (`index.html`, `js/`, `css/hangar.css`): the lights come up on a glider in a hangar; pull a wingtip and the span follows on a spring while smoke from a rake and two tip wands flows through the wing's vortex wake on the GPU. The readouts (span, aspect ratio, best glide, tip vortex strength, root bending) still come from a stand-in model (`js/aero.js`); Phase 1 of the plan puts them on Works' engine.
+
+It loads three.js from a CDN for now, so the first visit needs an internet connection.
+
+## Works, at `/works/` until Hangar replaces it
+
+Everything below describes Works as it stands. Its design notes are in [works/REDESIGN.md](works/REDESIGN.md).
+
+### What works today
 
 - **One shell for every screen.** A sidebar with the vehicle (switch to another from its card), its parts with their masses, the requirements still open, snapshots, history and libraries, and a File menu (save or open `.json`, reset to the seed). A top bar with the vehicle's modes, **Design · Mission · Explore · Fly · Report**, a ⌘K / Ctrl K palette that finds any mode, part, design value, vehicle or library, and the analysis status.
 - **Hangar** (`#/`): the four vehicles this build analyses (Kestrel, Halcyon, Vireo-2, Tern), each with three key figures, its requirement bar and the requirement that limits it. Import a vehicle from `.json`, or start a new fixed-wing vehicle from Kestrel. The high-speed and spacecraft concepts stay out until their classes have analyses.
@@ -55,18 +65,18 @@ Plain ES modules, no build step, no dependencies. Browsers need a local server f
 python3 serve.py
 ```
 
-It opens http://localhost:8790 (the tests are at `/tests/`) (Atlas uses 8765, so both can run side by side). `python3 serve.py 9000 --no-browser` picks another port and skips opening the browser.
+It opens Hangar at http://localhost:8780; Works is at `/works/` and the tests at `/tests/` (Atlas uses 8765, so both can run side by side). `python3 serve.py 9000 --no-browser` picks another port and skips opening the browser.
 
 ## The website
 
 The repository is served as it is by GitHub Pages from `main` (Settings → Pages → Deploy from a branch: `main`, root); `.nojekyll` makes Pages serve the files without processing them.
 
-- https://blazingdrako.github.io/pteronautics-works/ opens Works itself (`index.html`), and `/tests/` the test page. `/app/`, where Works lived for a while, redirects to the root and keeps the `#/v/<id>` route.
-- The family's home page, which covers both Atlas and Works, is a separate site: https://blazingdrako.github.io/pteronautics/ (repository `pteronautics`). It loads some Works modules live to draw its figures (Kestrel in 3D, the coupling demo, an airfoil solution), so if you move or rename one of the files its README lists, update that site too.
+- https://blazingdrako.github.io/pteronautics-hangar/ opens Hangar (`index.html`), `/works/` opens Works, and `/tests/` the test page. A Works route such as `#/v/kestrel` on the root forwards to `/works/`, and `/app/`, where Works lived for a while, redirects there too.
+- The family's home page is a separate site: https://blazingdrako.github.io/pteronautics/ (repository `pteronautics`). It loads some Works modules live from `src/` to draw its figures (Kestrel in 3D, the coupling demo, an airfoil solution), so if you move or rename one of the files its README lists, update that site too.
 
 ## Tests
 
-Open http://localhost:8790/tests/ with the server running. The page runs:
+Open http://localhost:8780/tests/ with the server running. The page runs:
 
 - **Works tests** (`tests/works/`): the vehicle model (schema, validation, paths, JSON round trip, storage), the coupling engine (ordering, staleness, failures, fidelity, async runs that restart on an edit, asynchronous nodes), the fixed-wing graph end to end on Kestrel (values against independent estimates, couplings and trends), the viscous sections and 3D mesh (NACA 0012 polar against XFOIL and handbook values, the viscous coupling into aero and performance, mesh extent and dihedral), linked sizing and older documents upgraded to it, the mission profile (cruise power against the Performance node, climb time against the core's time to climb, glide distance against best L/D, the reserve at best-endurance power, unflyable segments, the pack's I²R losses, the hotel load, field elevation, segment sweeps), requirements (new ids, evaluation, the history and its causes), sailplanes (the glide polar and MacCready speed to fly against closed forms, laminar flow, flaps, ballast, Tern end to end), eVTOL (hover against momentum theory, the rotor layout, hover segments, stopped-rotor drag, Halcyon end to end), comparison (diffs, verdicts, snapshots), libraries (every entry in range, linked application), the wing beam (against closed-form elliptic loads, calibration), blade-element hover, the optimiser (constrained optima at known edges), launch vehicles (the core rocket equation, ascent losses, the transfer budget, self-consistent capacity), design drivers and the sizing chart (the limiting requirement, levers that each come from a different part and give the gain they report, the stall boundary against ½ρV²CL,max, the least-power point inside every boundary, each class's modes, the Explore tabs, and the 3D vortex system: horseshoes on the quarter chord, circulation falling toward the tip, the wake's downwash against 2CL/πAe, opposite tip vortices), and trade studies (samples against fresh runs, linked edits, the vehicle left untouched, sensitivities, feasible ranges, contours, cancelling).
 - **Core tests** (`tests/core/`): the Atlas solver tests that need nothing outside the solvers, copied with the core.
@@ -76,8 +86,11 @@ Open http://localhost:8790/tests/ with the server running. The page runs:
 ## Layout
 
 ```
-index.html, css/works.css      app page and styles (design tokens shared with Atlas)
-app/index.html                 redirect from the old /app/ address
+index.html, css/hangar.css     Hangar: the page and its styles
+js/                            Hangar's scene: hangar.js (the room and lights), glider.js (lofted geometry), gpuSmoke.js (smoke on the GPU), aero.js (stand-in model and the vortex wake), main.js
+PLAN.md                        the plan for Hangar to replace Works
+works/index.html, css/works.css  Works: the page and its styles (design tokens shared with Atlas); works/REDESIGN.md, works/mockups/
+app/index.html                 redirect from the old /app/ address to /works/
 src/app.js                     routing: #/ hangar, #/v/<id> Design, and /mission, /orbit, /explore, /trade, /optimize, /fly, /report, /requirements, /compare under it
 src/model/                     vehicle document (vehicle.js, with linked sizing and upgrades), mission segments (segments.js), requirement history (history.js), snapshots and comparison (compare.js), part libraries (libraries.js), seeds, storage and .json files
 src/engine/graph.js            the coupling engine
